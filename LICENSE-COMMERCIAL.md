@@ -1,6 +1,6 @@
 # Licence commerciale MAR
 
-Copyright (c) 2026 Arnaud Nanguei (SCEAU Labs). « SCEAU Labs » est le nom commercial de Arnaud Nanguei.
+Copyright (c) 2026 Arnaud Nanguei (SCEAU Labs). « SCEAU Labs » est le nom commercial de Arnaud Nan.
 
 Le logiciel MAR (`mar-protocol`) est distribué sous la GNU Affero General Public License version 3 (AGPL-3.0), voir [`LICENSE`](LICENSE). Ce document décrit l'option de licence commerciale, qui s'ajoute à l'AGPL-3.0 sans la remplacer pour les autres usages.
 
@@ -16,7 +16,7 @@ Une utilisation conforme à l'AGPL-3.0 ne nécessite aucune licence commerciale.
 
 ## Obtenir une licence commerciale
 
-Contact : contact@sceau-labs.com
+Contact : rn.vald2@gmail.com
 
 Les conditions (redevance, durée, support) sont négociées par écrit. Une licence commerciale n'existe qu'une fois signée par le titulaire des droits.
 
