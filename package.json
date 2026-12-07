@@ -1,0 +1,52 @@
+{
+  "name": "mar-protocol",
+  "version": "1.2.1",
+  "description": "MAR (Memory Absolute Recall) : mémoire vérifiable pour les IA, par checkpoints chaînés, arbres de Merkle et content store.",
+  "license": "AGPL-3.0-only OR LicenseRef-SCEAU-Commercial",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mih-beep/mar-protocol.git"
+  },
+  "homepage": "https://github.com/mih-beep/mar-protocol#readme",
+  "bugs": {
+    "url": "https://github.com/mih-beep/mar-protocol/issues"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "docs",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "LICENSE",
+    "LICENSE-COMMERCIAL.md",
+    "NOTICE",
+    "README.md",
+    "SECURITY.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "example": "tsx examples/quickstart.ts"
+  },
+  "dependencies": {
+    "diff": "^8.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

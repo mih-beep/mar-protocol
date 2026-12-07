@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    // Désactivé volontairement dans v1.2.1 : l'activer impose des gardes sur chaque accès indexé
+    // (ex. tableaux de messages, pointeurs). Le code a été validé dans cette configuration.
+    // À réexaminer avec une revue dédiée avant d'activer l'option (prévu pour une version ultérieure).
+    "noUncheckedIndexedAccess": false,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": [
+    "src",
+    "tests",
+    "examples"
+  ]
+}
