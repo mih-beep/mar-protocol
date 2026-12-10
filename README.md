@@ -2,6 +2,7 @@ MAR — Memory Absolute Recall
 [![npm version](https://badge.fury.io/js/mar-protocol.svg)](https://www.npmjs.com/package/mar-protocol)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 Verifiable, auditable, and sovereign memory for AI systems.
+"Update: MAR is now officially live on npm! You can test the verifiable memory locally with npm install mar-protocol. 84 tests passing. Includes Ollama adapter."
 
 The Idea: From AI Amnesia to Auditable Memory
 
