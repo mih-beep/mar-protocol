@@ -1,6 +1,6 @@
 {
   "name": "mar-protocol",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "description": "MAR (Memory Absolute Recall) : mémoire vérifiable pour les IA, par checkpoints chaînés, arbres de Merkle et content store.",
   "license": "AGPL-3.0-only OR LicenseRef-SCEAU-Commercial",
   "repository": {
@@ -39,7 +39,10 @@
     "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --import tsx --test tests/*.test.ts",
-    "example": "tsx examples/quickstart.ts"
+    "example": "tsx examples/quickstart.ts",
+    "example:regulated": "tsx examples/regulated-demo.ts",
+    "example:chat": "tsx examples/engines/chat-session.ts",
+    "bench": "tsx bench/bench.ts"
   },
   "dependencies": {
     "diff": "^8.0.0"

@@ -7,3 +7,8 @@ export * from './mar-storage.js';
 export * from './content-store.js';
 export * from './adapters/mar-agent.js';
 export * from './adapters/mar-local.js';
+export * from './proof.js';
+export * from './signature.js';
+export * from './anchor.js';
+export * from './regulated.js';
+export * from './history.js';
