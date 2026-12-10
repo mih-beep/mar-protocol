@@ -39,6 +39,19 @@ The full format specification is available in docs/PROTOCOL.md.
 
 ---
 
+Where MAR Fits: A Brick, Not a Stack
+
+MAR does not replace any part of an AI system. It plugs into the universe that already exists: retrieval (RAG), schedulers and routers, inference engines, agent frameworks, tools, summarizers, prompt caches, everything that makes up an AI. It gives each of them a memory whose state can be proven and restored exactly.
+
+· RAG and context selection: the retriever or router still decides what is relevant. MAR makes that selection verifiable: whatever is reinjected can be shown to come from the sealed state, unchanged.
+· Schedulers and agents: seal a checkpoint after each step. After a failure, resume from the last verified step instead of starting again from zero.
+· Inference engines: the state lives outside the engine. src/adapters/mar-ollama.ts is a reference adapter for Ollama; other engines follow the same pattern.
+· Tools and applications: any component can seal what it produces and verify what it receives.
+
+What MAR does not do here: it does not choose what is relevant, it does not run inference, and it does not replace the router, the model or the tools. The integration goes one way: MAR is plugged into an existing system, not the other way around.
+
+---
+
 The 4 Invariants
 
 The core (src/mar-core.ts) has no I/O and only one dependency (diff).
@@ -54,7 +67,7 @@ Quick Start
 
 ```bash
 npm install
-npm test # 52 tests
+npm test # 84 tests
 npm run example
 ```
 
@@ -95,6 +108,7 @@ src/mar-storage.ts Atomic persistence (guaranteed durability on POSIX), backup c
 src/content-store.ts The sealed content, re-verified upon reading against its proof.
 src/adapters/mar-agent.ts One checkpoint per tab, synchronous sealing (createMemoryCheckpoint) or asynchronous (createMemoryCheckpointAsync), eviction (closeTab), rehydration (restoreTab), and session linking (linkSession). Tabs remain separate: each has its own chain.
 src/adapters/mar-local.ts Indexes the user's files by path, fingerprint, and timestamp, without copying the content.
+src/adapters/mar-ollama.ts Reference adapter for Ollama (native /api/chat): verified history in, one checkpoint per turn out. See Reference Adapter: Ollama.
 
 ---
 
@@ -124,10 +138,36 @@ store.fullHistory('continuation');
 
 ---
 
+Reference Adapter: Ollama
+
+One adapter, deliberately minimal, to show how MAR plugs into a real inference engine. It uses the native Ollama API (POST /api/chat) through the built-in fetch, with no extra dependency.
+
+```typescript
+import { MAROllama, MARContentStore, MARStorage } from 'mar-protocol';
+
+const storage = new MARStorage('./session.json');
+const store = new MARContentStore();
+const saved = await storage.load();           // throws if the file is corrupted
+if (saved) store.importState(saved);
+
+const mar = new MAROllama({ model: 'llama3.2', store, budgetTokens: 2000 });
+const turn = await mar.chat('work', 'My test code is 4242.');
+await storage.save(mar.store.exportState());  // persistence stays under your control
+console.log(turn.text, turn.promptTokens);    // prompt tokens as measured by Ollama
+```
+
+· Before each call, the history is re-read and re-verified (chain and Merkle roots). The role of each message (user or assistant) is sealed with it, so changing a role is detected.
+· The context sent to the model is the most recent messages that fit the budget. Replace it with your own selection (a RAG, a router) through the select option.
+· If the Ollama call fails, nothing is sealed and nothing is left pending: the next turn works normally.
+· Limits: the budget is an estimate (bytes / 4); the adapter does not persist anything by itself; it covers the native Ollama API only (llama.cpp is not supported by this adapter); one turn at a time per tab.
+· Try it without Ollama: npx tsx examples/ollama-chat.ts --fake "Hello".
+
+---
+
 Not Included in This Version
 
-· The inference engine and routing to it. The SDK does not perform inference. It provides the state to be preserved and the proof of that state.
-· Other adapters and structured working state. They are not included in this version.
+· The inference engine and routing to it. The SDK does not perform inference. It provides the state to be preserved and the proof of that state. The Ollama adapter calls an engine that you run yourself.
+· Other adapters (only the Ollama reference adapter is included) and structured working state. They are not included in this version.
 · Differential compression and storage deduplication. The content store keeps complete messages.
 · A cryptographic link between a checkpoint and a model. modelFingerprint is informative: it enters neither the hash nor the verification.
 · Guaranteed durability on Windows. The directory fsync is not executed there.
@@ -137,13 +177,14 @@ Not Included in This Version
 
 Executable Examples
 
-Four short programs in examples/ showcase SDK usage. They use the code from src/ and a dummy model: the SDK contains no inference engine.
+Short programs in examples/ showcase SDK usage. They use the code from src/ and a dummy model: the SDK contains no inference engine.
 
 Example What it shows Run
 integrity.ts An alteration of the state file is detected upon reload. The healthy .bak is used. If both files are altered, loading fails. npx tsx examples/integrity.ts
 persistent-memory.ts A conversation resumes after three restarts, and one tab can be linked to another. npx tsx examples/persistent-memory.ts
 agent-relay.ts What a verified chain proves between two agents, and what it doesn't prove without an external anchor. npx tsx examples/agent-relay.ts
 verify-log.ts Audit tool: verifies a state file and displays the chain of each session. Exit code 0, 1, or 2. npx tsx examples/verify-log.ts <file.json>
+ollama-chat.ts A conversation with Ollama whose memory is sealed and survives restarts. --fake runs without Ollama. npx tsx examples/ollama-chat.ts [--fake] "message"
 
 ---
 

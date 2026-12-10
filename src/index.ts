@@ -12,3 +12,4 @@ export * from './signature.js';
 export * from './anchor.js';
 export * from './regulated.js';
 export * from './history.js';
+export * from './adapters/mar-ollama.js';

@@ -72,3 +72,41 @@ test('dossier de preuve : valide, signature, et toute altération détectée', (
   assert.equal(marVerifyProofBundle(null as never).valid, false);
   assert.equal(marVerifyProofBundle({ ...copy(), format: 'x' } as never).valid, false);
 });
+
+test('dossier de preuve : signature invérifiable, option explicite, signature exigée, retrait de la signature', () => {
+  const { store } = buildStore(4);
+  const k = marGenerateSigningKeys();
+  const evil = marGenerateSigningKeys();
+  const signed = marBuildProofBundle(store, 'tab', { signature: marSignCheckpoint(store.headOf('tab')!, k.privateKey) });
+  const unsigned = marBuildProofBundle(store, 'tab');
+
+  // défaut strict : signature présente sans clé de confiance => invalide, non authentifié
+  const strict = marVerifyProofBundle(signed);
+  assert.equal(strict.valid, false); assert.equal(strict.authenticated, false); assert.equal(strict.signature, 'untrusted');
+
+  // assouplissement explicite : intègre, mais JAMAIS authentifié
+  const loose = marVerifyProofBundle(signed, { allowUntrustedSignature: true });
+  assert.equal(loose.valid, true); assert.equal(loose.authenticated, false); assert.equal(loose.signature, 'untrusted');
+
+  // l'assouplissement ne couvre pas une signature fausse ni un dossier altéré
+  assert.equal(marVerifyProofBundle(signed, { trustedPublicKey: evil.publicKey, allowUntrustedSignature: true }).valid, false);
+  const forgedByAttacker = marBuildProofBundle(store, 'tab', { signature: marSignCheckpoint(store.headOf('tab')!, evil.privateKey) });
+  assert.equal(marVerifyProofBundle(forgedByAttacker, { trustedPublicKey: k.publicKey, allowUntrustedSignature: true }).valid, false);
+  const tampered = JSON.parse(JSON.stringify(signed)); tampered.chain[1].summary = 'x';
+  assert.equal(marVerifyProofBundle(tampered, { allowUntrustedSignature: true }).valid, false);
+
+  // clé de confiance fournie : authentifié
+  const ok = marVerifyProofBundle(signed, { trustedPublicKey: k.publicKey });
+  assert.equal(ok.valid, true); assert.equal(ok.authenticated, true);
+
+  // sans exigence, un dossier non signé reste valide mais jamais authentifié
+  const u = marVerifyProofBundle(unsigned);
+  assert.equal(u.valid, true); assert.equal(u.authenticated, false); assert.equal(u.signature, 'absent');
+
+  // requireSignature ferme le retrait de la signature
+  assert.equal(marVerifyProofBundle(unsigned, { trustedPublicKey: k.publicKey, requireSignature: true }).valid, false);
+  assert.equal(marVerifyProofBundle(signed, { trustedPublicKey: k.publicKey, requireSignature: true }).valid, true);
+  // requireSignature prime sur allowUntrustedSignature, y compris sans clé de confiance
+  const both = marVerifyProofBundle(signed, { requireSignature: true, allowUntrustedSignature: true });
+  assert.equal(both.valid, false); assert.ok(both.reasons.some((r) => r.includes('exigée')));
+});

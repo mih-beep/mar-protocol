@@ -145,8 +145,14 @@ export function marBuildProofBundle(
 }
 
 export interface MARBundleVerdict {
-  /** Chaîne, empreinte du dossier et (si une clé de confiance est donnée) signature : tout est correct. */
+  /**
+   * Intégrité : chaîne et empreinte du dossier corrects, et aucune signature invalide. Par défaut, une signature présente
+   * mais invérifiable (aucune clé de confiance) rend le dossier invalide ; voir `allowUntrustedSignature`.
+   * `valid` n'établit PAS l'authenticité : pour cela, lire `authenticated`.
+   */
   valid: boolean;
+  /** Vrai seulement si une signature est présente ET correcte face à la clé de confiance fournie. */
+  authenticated: boolean;
   chainValid: boolean;
   bundleHashValid: boolean;
   /** 'untrusted' : une signature est présente mais aucune clé de confiance n'a été fournie pour la vérifier. */
@@ -155,8 +161,23 @@ export interface MARBundleVerdict {
   reasons: string[];
 }
 
-/** Vérifie un dossier sans accès au store. Ne lève jamais. */
-export function marVerifyProofBundle(bundle: MARProofBundle, options: { trustedPublicKey?: string } = {}): MARBundleVerdict {
+export interface MARVerifyBundleOptions {
+  /** Clé publique attendue de l'auteur, obtenue par un autre canal que le dossier. Sans elle, une signature ne peut pas être vérifiée. */
+  trustedPublicKey?: string;
+  /**
+   * Défaut : false. Si vrai, une signature présente mais invérifiable (aucune clé de confiance) ne rend plus le dossier invalide :
+   * `valid` ne garantit alors que l'intégrité, et `authenticated` reste faux. N'agit que dans ce cas : une signature fausse échoue toujours.
+   */
+  allowUntrustedSignature?: boolean;
+  /**
+   * Défaut : false. Si vrai, le dossier n'est valide que si une signature correcte est vérifiée avec `trustedPublicKey`
+   * (ferme le contournement par retrait de la signature). Prime sur `allowUntrustedSignature`.
+   */
+  requireSignature?: boolean;
+}
+
+/** Vérifie un dossier sans accès au store. Ne lève jamais. `reasons` peut être non vide même si `valid` est vrai (option d'assouplissement). */
+export function marVerifyProofBundle(bundle: MARProofBundle, options: MARVerifyBundleOptions = {}): MARBundleVerdict {
   const reasons: string[] = [];
   let chainValid = false;
   let bundleHashValid = false;
@@ -198,8 +219,16 @@ export function marVerifyProofBundle(bundle: MARProofBundle, options: { trustedP
     chainValid = false;
     bundleHashValid = false;
   }
+  if (options.requireSignature && signature !== 'valid') {
+    reasons.push(signature === 'absent' ? 'signature exigée mais absente' : 'signature exigée mais non vérifiée');
+  }
+  const signatureOk =
+    signature !== 'invalid' &&
+    (signature !== 'untrusted' || options.allowUntrustedSignature === true) &&
+    (!options.requireSignature || signature === 'valid');
   return {
-    valid: chainValid && bundleHashValid && signature !== 'invalid' && signature !== 'untrusted',
+    valid: chainValid && bundleHashValid && signatureOk,
+    authenticated: signature === 'valid',
     chainValid,
     bundleHashValid,
     signature,

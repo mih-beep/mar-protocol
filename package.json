@@ -41,6 +41,7 @@
     "test": "node --import tsx --test tests/*.test.ts",
     "example": "tsx examples/quickstart.ts",
     "example:regulated": "tsx examples/regulated-demo.ts",
+    "example:ollama": "tsx examples/ollama-chat.ts",
     "example:chat": "tsx examples/engines/chat-session.ts",
     "bench": "tsx bench/bench.ts"
   },
