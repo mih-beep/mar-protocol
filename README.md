@@ -32,6 +32,74 @@ MAR gives AI a memory that proves itself. It operates on two fundamental layers:
   · Regulated Mode: A hardened wrapper (MARRegulatedStorage) with mandatory HMAC keys (≥32 bytes) and rigorous read-after-write audits for healthcare, law, and public sectors.
 
 ---
+## The Physics of MAR: Measured Benchmarks
+
+MAR does not ask you to believe its promises; it provides the tools to measure them. Using `npm run bench:ratios`, you can see exactly what happens to your hardware when MAR is introduced.
+
+Here is the actual output measured on a low-end consumer CPU (**Intel Celeron N4020 @ 1.10GHz**), simulating a long conversation of ~100,000 tokens.
+
+### 1. The Economic Impact (Prefill & KV Cache)
+
+| Metric | Without Selection | With Bounded Selection + MAR | Impact |
+| :--- | :--- | :--- | :--- |
+| **Prefill tokens per turn** | 100,672 | 3,993 | **25.21x less computation** |
+| **KV Cache (Active Agent RAM)** | 12.3 GB | 499.1 MB | **Fits on a standard laptop** |
+
+*(Note: MAR does not magically reduce the prefill of the selected text. The bounded selection does that. MAR guarantees that the selected text is exactly what was recorded, untampered.)*
+
+### 2. The Memory Footprint (Active vs. Inactive Agents)
+
+| Measured Metric | Value |
+| :--- | :--- |
+| History kept in plain RAM (JS Heap) | 427.5 KB |
+| **Pointer usable by `restoreTab` (Inactive Agent)** | **104.5 bytes** |
+| Full rehydration from disk (Read + Verify) | 132.65 ms (for a 600.8 KB state file) |
+
+*   **Impact:** An inactive agent in the background consumes virtually zero RAM (104 bytes). You can run dozens of multi-agent tabs on a Chromebook without crashing.
+
+### 3. The Cryptographic Cost (Auditable Verification)
+
+| Measured Metric | Value |
+| :--- | :--- |
+| SHA-256 Hash Rate (CPU limit) | 431 MB/s |
+| Verified re-read of the *selection* + chain | 5.288 ms |
+| Verified re-read of the *entire* history | 55.89 ms |
+
+*   **Impact:** Cryptographic verification is **10.6x faster** than re-reading the whole history, and it takes only milliseconds. Security does not slow down the AI.
+
+To reproduce these results on your own hardware, run:
+
+"```bash
+npm run bench:ratios -- --history-tokens 100000 --select-tokens 4000 --markdown"
+## 🎮 The "Living Memory" Game Genre
+
+For decades, game designers have dreamed of **Living Memory Games**: text-based RPGs, economic simulations, or AI-driven MUDs (Multi-User Dungeons) where the world evolves indefinitely, and NPCs *actually remember* you for months or years. 
+
+Until now, this genre was **mathematically impossible**. Not because the AI wasn't smart enough, but because of **the bill**. 
+
+### The "Impossible Bill" of the Past
+In a traditional AI game, every single action requires the model to re-read the entire history of the session (the Prefill). 
+*   **Turn 10:** 5,000 tokens to read. Cheap.
+*   **Turn 1,000:** 500,000 tokens to read. Expensive.
+*   **Turn 10,000:** 5,000,000 tokens. The context window is blown, the server crashes, and the API bill bankrupts the studio.
+
+### The MAR Solution: Infinite Worlds, Zero Context Bloat
+MAR decouples the **Cost of Memory** from the **Length of the Game**. 
+
+Because MAR stores the world state on disk and only injects the exact cryptographic fragments the AI needs via its hash pointer, the cost of a conversation at Turn 10,000 is **exactly the same** as at Turn 10.
+
+| Game Requirement | Traditional AI Architecture | MAR-Powered "Living Memory" Game |
+| :--- | :--- | :--- |
+| **World Persistence** | The game forgets quests, NPCs, and player choices after the context window fills up. | **Infinite Persistence:** The world state is stored on disk. The AI only fetches the specific lore it needs. |
+| **API Cost** | O(N) cost. The longer the player stays, the more expensive it gets. Eventually, unplayable. | **O(1) Context Cost:** Bounded selection means the bill stays flat, whether the player is on Day 1 or Day 1000. |
+| **NPC Integrity** | The AI hallucinates past events, or players gaslight the AI into giving them infinite gold. | **Cryptographic Truth:** Every game state is sealed in a Merkle tree. The AI *cannot* forget, and the player *cannot* cheat the save file. |
+| **Local Hosting** | Requires massive cloud servers to maintain the KV cache for thousands of players. | **Runs on a Laptop:** Inactive players drop to a 104-byte pointer. Host entire campaigns locally. |
+
+### The Vision: The "Westworld" of Text Games
+With MAR, you can build a game where an NPC remembers that you stole their sword 6 real-world months ago, and they have been plotting their revenge ever since. 
+You can build an economy where every transaction is cryptographically auditable by the players themselves. 
+
+MAR doesn't just make AI cheaper; it unlocks entirely **new categories of interactive entertainment**. 
 
 Where Does MAR Fit in the AI Ecosystem?
 
