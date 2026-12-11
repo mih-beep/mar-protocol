@@ -43,7 +43,8 @@
     "example:regulated": "tsx examples/regulated-demo.ts",
     "example:ollama": "tsx examples/ollama-chat.ts",
     "example:chat": "tsx examples/engines/chat-session.ts",
-    "bench": "tsx bench/bench.ts"
+    "bench": "tsx bench/bench.ts",
+ "bench:ratios": "tsx bench/ratios.ts"
   },
   "dependencies": {
     "diff": "^8.0.0"
