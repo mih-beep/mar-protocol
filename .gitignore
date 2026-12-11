@@ -2,3 +2,5 @@ node_modules/
 dist/
 *.tmp
 data/
+mar-protocol/
+*.zip
