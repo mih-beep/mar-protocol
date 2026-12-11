@@ -32,6 +32,33 @@ MAR gives AI a memory that proves itself. It operates on two fundamental layers:
   · Regulated Mode: A hardened wrapper (MARRegulatedStorage) with mandatory HMAC keys (≥32 bytes) and rigorous read-after-write audits for healthcare, law, and public sectors.
 
 ---
+## MAR App: a local reference interface
+
+`app/` is a **host application** that uses the MAR SDK; it does not modify it. It gives a non-developer the full loop: pick a model, chat, close, reopen, and the conversation is read back from the verified chain.
+
+```bash
+git clone https://github.com/mih-beep/mar-protocol && cd mar-protocol
+npm install
+ollama serve            # Ollama must be installed and running
+npm run app             # then open http://127.0.0.1:8787
+```
+
+What it does today:
+- Chat through the Ollama adapter (`MAROllama`), one sealed checkpoint per exchange, sessions persisted in `data/app/sessions.json` and re-verified at start-up (a tampered file refuses to load).
+- Session list; each reopened conversation is rebuilt from the verified chain, with a "verified / invalid chain" badge.
+- Upload of quantized `.gguf` files: streamed to disk, GGUF signature checked, SHA-256 computed on the fly and compared with an expected digest if you give one, size capped, then registered in Ollama (blob push + create). The model is then selectable in the chat.
+- Optional regulated mode: set `MAR_HMAC_KEY` (32 bytes or more) and the state file is authenticated.
+
+What it does not do (yet):
+- **It is a local web app, not an installable desktop package.** Wrapping it in Tauri/Electron is future work.
+- **Ollama is a separate install.** llama.cpp is not embedded, and only Ollama is supported.
+- Context selection is "the most recent messages within the budget"; semantic retrieval is a plug-in point (`select`), not shipped.
+- No upload resume after a connection drop, no authentication (single user, `127.0.0.1` only; it also rejects foreign `Host` headers and requires a custom header on writes). Do not expose it on a network.
+- Each save rewrites the whole state file, so very long histories get slower to persist.
+- The GGUF registration path follows Ollama's blob/create API and is tested against a fake Ollama server, not against a real one.
+
+`app/` is not part of the published npm package (`files` lists `dist`, `docs` only); it ships in the repository.
+("Note: The app/ is a reference implementation using Ollama for ease of setup. The MAR SDK itself is engine-agnostic and can be plugged into vLLM, llama.cpp, or any OpenAI-compatible endpoint via the examples/engines/ adapters.")
 ## The Physics of MAR: Measured Benchmarks
 
 MAR does not ask you to believe its promises; it provides the tools to measure them. Using `npm run bench:ratios`, you can see exactly what happens to your hardware when MAR is introduced.
