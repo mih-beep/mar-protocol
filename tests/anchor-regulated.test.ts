@@ -62,3 +62,52 @@ test('mode régulé : sauvegarde, ancrage, rechargement ; mauvaise clé et alté
   assert.equal(await reg.verifyAnchored(res.receipt), false);
   await fs.rm(dir, { recursive: true });
 });
+
+test('mode régulé : l\'état est figé à l\'appel de save(), pas à la fin de la file', async () => {
+  const dir = await tmp();
+  const file = path.join(dir, 's.json');
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let calls = 0;
+  // ancre lente : la première sauvegarde reste en cours tant que `release` n'est pas appelé
+  const slow = {
+    provider: 'lent',
+    async anchor(hash: string) {
+      if (calls++ === 0) await gate;
+      return { hash, anchoredAt: new Date().toISOString(), provider: 'lent', proof: hash };
+    },
+    async verify() { return true; }
+  };
+  const reg = new MARRegulatedStorage(file, { hmacKey: KEY, anchor: slow });
+  const { store: first } = buildStore(3);
+  const { store: second } = buildStore(5);
+
+  const p1 = reg.save(first.exportState()); // bloquée dans l'ancre
+  const state = second.exportState(); // en file derrière p1
+  const expected = JSON.parse(JSON.stringify(state)) as typeof state;
+  const p2 = reg.save(state);
+
+  // l'appelant modifie son objet pendant l'attente
+  for (const h of Object.keys(state.patches)) state.patches[h][0] = 'MODIFIÉ APRÈS save()';
+  (state as { pointers: Record<string, string> }).pointers = {};
+  (state as { headHash: string | null }).headHash = 'f'.repeat(64);
+
+  release();
+  await p1;
+  await p2;
+  const loaded = await reg.load();
+  assert.deepEqual(loaded?.patches, expected.patches);
+  assert.deepEqual(loaded?.pointers, expected.pointers);
+  assert.equal(loaded?.headHash, expected.headHash);
+  await fs.rm(dir, { recursive: true });
+});
+
+test('mode régulé : un état non sérialisable est refusé immédiatement', async () => {
+  const dir = await tmp();
+  const reg = new MARRegulatedStorage(path.join(dir, 's.json'), { hmacKey: KEY });
+  const { store } = buildStore(2);
+  const bad = store.exportState() as unknown as { patches: Record<string, unknown> };
+  bad.patches.cycle = bad; // référence circulaire
+  await assert.rejects(reg.save(bad as never));
+  await fs.rm(dir, { recursive: true });
+});

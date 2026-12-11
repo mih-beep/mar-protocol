@@ -38,9 +38,22 @@ export class MARRegulatedStorage {
     this.anchor = options.anchor;
   }
 
-  /** Sauvegarde, relit et réaudite le fichier écrit, puis ancre son empreinte. Les appels sont sérialisés. */
+  /**
+   * Sauvegarde, relit et réaudite le fichier écrit, puis ancre son empreinte. Les appels sont sérialisés.
+   * L'état est figé à l'APPEL, avant la mise en file : une modification de `state` pendant l'attente d'une
+   * sauvegarde précédente n'atteint pas le fichier. La copie suit la même règle que MARStorage (JSON) : ce qui est
+   * écrit est exactement ce qui était dans `state` à cet instant, et un état non sérialisable est refusé tout de suite.
+   */
   public save(state: MARSnapshotState): Promise<MARRegulatedSaveResult> {
-    const run = this.queue.then(() => this.doSave(state));
+    let snapshot: MARSnapshotState;
+    try {
+      snapshot = JSON.parse(
+        JSON.stringify({ headHash: state.headHash, checkpoints: state.checkpoints, pointers: state.pointers, patches: state.patches })
+      );
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    const run = this.queue.then(() => this.doSave(snapshot));
     this.queue = run.catch(() => undefined);
     return run;
   }

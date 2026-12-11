@@ -35,6 +35,23 @@ jobs:
       - run: npm run example
       - run: npm pack --dry-run
 
+  # Tests sur Windows et macOS (le job ci-dessus reste la référence Linux : build, exemple, pack).
+  cross-platform:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        node: [22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
   # Non bloquant : signale les vulnérabilités connues des dépendances de production sans faire échouer la CI.
   audit:
     runs-on: ubuntu-latest
