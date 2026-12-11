@@ -45,7 +45,8 @@ Here is the actual output measured on a low-end consumer CPU (**Intel Celeron N4
 | **Prefill tokens per turn** | 100,672 | 3,993 | **25.21x less computation** |
 | **KV Cache (Active Agent RAM)** | 12.3 GB | 499.1 MB | **Fits on a standard laptop** |
 
-*(Note: MAR does not magically reduce the prefill of the selected text. The bounded selection does that. MAR guarantees that the selected text is exactly what was recorded, untampered.)*
+*(Note: MAR does not magically reduce the prefill of the selected text. The bounded selection does that. MAR guarantees that the selected text is exactly what was recorded, untampered.)* 
+(Note: 104.5 bytes is the size of the JavaScript object holding the pointer in the heap, not the total memory footprint of a suspended agent).
 
 ### 2. The Memory Footprint (Active vs. Inactive Agents)
 
