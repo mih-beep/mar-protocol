@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MAR App</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f7f7f5; --panel:#fff; --ink:#1c1c1a; --mute:#6b6b66; --line:#dcdcd6; --acc:#1d5fd1; --ok:#1a7f4b; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --panel:#202020; --ink:#ececea; --mute:#9a9a94; --line:#333330; --acc:#6ea0ff; --ok:#5fcf93; --bad:#ff8a80; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink); height:100vh; display:grid; grid-template-columns: 260px 1fr; }
+  aside { background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
+  aside h1 { font-size:16px; margin:0; padding:14px 14px 4px; }
+  aside .sub { padding:0 14px 10px; color:var(--mute); font-size:12px; }
+  button { font:inherit; cursor:pointer; border:1px solid var(--line); background:var(--panel); color:var(--ink); border-radius:6px; padding:6px 10px; }
+  button.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
+  button:disabled { opacity:.5; cursor:default; }
+  #sessions { overflow:auto; flex:1; padding:6px; }
+  .sess { padding:8px; border-radius:6px; cursor:pointer; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sess:hover { background:var(--bg); } .sess.on { background:var(--bg); outline:1px solid var(--acc); }
+  .side-foot { padding:10px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:6px; }
+  main { display:flex; flex-direction:column; min-height:0; }
+  header { display:flex; gap:10px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); background:var(--panel); flex-wrap:wrap; }
+  select { font:inherit; padding:5px; border-radius:6px; border:1px solid var(--line); background:var(--panel); color:var(--ink); max-width:260px; }
+  #badge { font-size:12px; padding:2px 8px; border-radius:99px; border:1px solid var(--line); color:var(--mute); }
+  #badge.ok { color:var(--ok); border-color:var(--ok); } #badge.bad { color:var(--bad); border-color:var(--bad); }
+  #log { flex:1; overflow:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .msg { max-width:760px; padding:10px 12px; border-radius:10px; white-space:pre-wrap; word-wrap:break-word; border:1px solid var(--line); background:var(--panel); }
+  .msg.user { align-self:flex-end; border-color:var(--acc); }
+  .meta { font-size:11px; color:var(--mute); margin-top:4px; font-family:ui-monospace, monospace; }
+  .note { color:var(--mute); font-size:13px; }
+  form { display:flex; gap:8px; padding:12px 16px; border-top:1px solid var(--line); background:var(--panel); }
+  textarea { flex:1; font:inherit; resize:none; height:56px; padding:8px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink); }
+  dialog { border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--ink); max-width:560px; width:92vw; }
+  dialog h2 { margin-top:0; font-size:16px; } .row { display:flex; gap:8px; align-items:center; margin:8px 0; flex-wrap:wrap; }
+  progress { width:100%; } .err { color:var(--bad); } code { font-family:ui-monospace, monospace; font-size:12px; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>MAR App</h1>
+  <div class="sub">Mémoire vérifiable, locale</div>
+  <div class="side-foot" style="border-top:0;border-bottom:1px solid var(--line)"><button class="primary" id="new">Nouvelle conversation</button></div>
+  <div id="sessions"></div>
+  <div class="side-foot"><button id="open-models">Modèles (GGUF)</button><div class="note" id="engine-state">…</div></div>
+</aside>
+<main>
+  <header>
+    <label>Modèle <select id="model"></select></label>
+    <span id="badge">—</span>
+    <span class="note" id="chain"></span>
+    <span style="flex:1"></span>
+    <button id="export" disabled>Exporter la mémoire</button>
+    <button id="verify">Vérifier un fichier…</button>
+    <input type="file" id="verify-file" accept=".mar,application/json" hidden>
+  </header>
+  <div id="verdict" hidden style="padding:10px 16px;font-size:14px;border-bottom:1px solid var(--line)"></div>
+  <div id="log"><div class="note">Choisissez un modèle, écrivez, fermez la page, revenez : la conversation est relue depuis la chaîne MAR et revérifiée.</div></div>
+  <form id="form">
+    <textarea id="input" placeholder="Votre message (Entrée pour envoyer, Maj+Entrée pour une ligne)" required></textarea>
+    <button class="primary" id="send">Envoyer</button>
+  </form>
+</main>
+
+<dialog id="models-dlg">
+  <h2>Modèles quantifiés</h2>
+  <div class="note">Téléversez un fichier <code>.gguf</code>. Il est vérifié (signature GGUF, empreinte SHA-256) puis enregistré dans Ollama. Les 7B quantifiés pèsent quelques Go : gardez la page ouverte pendant l'envoi.</div>
+  <div class="row"><input type="file" id="file" accept=".gguf"></div>
+  <div class="row"><label>SHA-256 attendu (facultatif) <input id="expected" size="40" placeholder="64 caractères hexadécimaux"></label></div>
+  <div class="row"><button class="primary" id="upload">Téléverser</button><button id="close-models">Fermer</button></div>
+  <progress id="prog" value="0" max="1" hidden></progress>
+  <div id="up-msg" class="note"></div>
+  <h2>Disponibles</h2>
+  <div id="model-list" class="note"></div>
+</dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const H = { 'x-mar-app': '1' };
+let session = null, busy = false;
+const newId = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { ...H, ...(opts.headers || {}) } });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+  return data;
+}
+function bubble(role, text, meta) {
+  const d = document.createElement('div'); d.className = 'msg ' + role; d.textContent = text;
+  if (meta) { const m = document.createElement('div'); m.className = 'meta'; m.textContent = meta; d.appendChild(m); }
+  $('log').appendChild(d); $('log').scrollTop = $('log').scrollHeight; return d;
+}
+function setBadge(state, text) { const b = $('badge'); b.className = state; b.textContent = text; }
+
+async function refreshStatus() {
+  try {
+    const s = await api('/api/status');
+    $('engine-state').textContent = s.ollama ? 'Ollama connecté' + (s.regulated ? ' · mode régulé' : '') : 'Ollama injoignable (' + s.ollamaUrl + ')';
+  } catch (e) { $('engine-state').textContent = e.message; }
+}
+async function refreshModels() {
+  const sel = $('model'), keep = sel.value; sel.textContent = '';
+  const m = await api('/api/models');
+  for (const x of m.engine) { const o = document.createElement('option'); o.value = o.textContent = x.name; sel.appendChild(o); }
+  if (keep) sel.value = keep;
+  if (!m.engine.length) { const o = document.createElement('option'); o.textContent = m.error || 'aucun modèle'; o.value = ''; sel.appendChild(o); }
+  const list = $('model-list'); list.textContent = '';
+  const add = (t) => { const p = document.createElement('div'); p.textContent = t; list.appendChild(p); };
+  m.engine.forEach((x) => add('Ollama · ' + x.name));
+  m.uploaded.forEach((u) => add('Téléversé · ' + u.file + ' · ' + (u.bytes / 2 ** 30).toFixed(2) + ' Go · sha256 ' + u.sha256.slice(0, 12) + '…'));
+  if (!m.engine.length && !m.uploaded.length) add(m.error || 'Aucun modèle pour l’instant.');
+}
+async function refreshSessions() {
+  const { sessions } = await api('/api/sessions'); const box = $('sessions'); box.textContent = '';
+  for (const s of sessions.reverse()) {
+    const d = document.createElement('div'); d.className = 'sess' + (s.id === session ? ' on' : ''); d.textContent = s.title; d.title = s.title;
+    d.onclick = () => openSession(s.id); box.appendChild(d);
+  }
+}
+async function openSession(id) {
+  session = id; $('log').textContent = ''; setBadge('', '…');
+  const r = await api('/api/sessions/' + encodeURIComponent(id));
+  if (!r.verified) { setBadge('bad', 'chaîne invalide'); bubble('assistant', 'Cette conversation ne passe plus la vérification : ' + r.error); return refreshSessions(); }
+  r.messages.forEach((m) => bubble(m.role, m.content));
+  setBadge('ok', r.head ? 'vérifiée' : 'nouvelle'); $('export').disabled = !r.head; $('chain').textContent = r.head ? 'tête ' + r.head.hash.slice(0, 12) + '… · profondeur ' + r.head.depth : '';
+  refreshSessions();
+}
+$('new').onclick = () => { $('export').disabled = true; session = newId(); $('log').textContent = ''; setBadge('', 'nouvelle'); $('chain').textContent = ''; refreshSessions(); $('input').focus(); };
+
+$('form').onsubmit = async (e) => {
+  e.preventDefault(); if (busy) return;
+  const text = $('input').value.trim(); const model = $('model').value;
+  if (!text) return; if (!model) return bubble('assistant', 'Aucun modèle sélectionné : ouvrez « Modèles ».');
+  if (!session) session = newId();
+  busy = true; $('send').disabled = true; $('input').value = '';
+  bubble('user', text); const wait = bubble('assistant', 'Le modèle réfléchit… (un premier appel peut charger le modèle en mémoire : plusieurs secondes)');
+  try {
+    const t = await api('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session, model, message: text }) });
+    wait.textContent = t.text;
+    const m = document.createElement('div'); m.className = 'meta';
+    m.textContent = 'checkpoint ' + t.depth + ' · ' + t.hash.slice(0, 12) + '… · contexte ' + t.contextMessages + '/' + t.totalMessages + ' msg · prefill ' + (t.promptTokens ?? '?') + ' tok' + (t.saved ? '' : ' · NON ENREGISTRÉ SUR DISQUE');
+    wait.appendChild(m); $('export').disabled = false; setBadge('ok', 'vérifiée'); $('chain').textContent = 'tête ' + t.hash.slice(0, 12) + '… · profondeur ' + t.depth;
+    refreshSessions();
+  } catch (err) { wait.textContent = 'Échec : ' + err.message + ' (rien n’a été scellé pour ce message)'; wait.classList.add('err'); }
+  finally { busy = false; $('send').disabled = false; $('input').focus(); }
+};
+$('input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); } });
+
+
+function download(path) { const a = document.createElement('a'); a.href = path; a.click(); }
+$('export').onclick = () => { if (!session) return; download('/api/sessions/' + encodeURIComponent(session) + '/export'); setTimeout(() => download('/api/sessions/' + encodeURIComponent(session) + '/proof'), 400); };
+$('verify').onclick = () => $('verify-file').click();
+$('verify-file').onchange = async () => {
+  const f = $('verify-file').files[0]; if (!f) return; const box = $('verdict'); box.hidden = false; box.textContent = 'Vérification de ' + f.name + '…';
+  box.style.color = '';
+  const expected = (prompt('Empreinte de tête attendue (facultatif : collez celle du fichier .proof, ou laissez vide) :') || '').trim();
+  try {
+    const r = await api('/api/verify' + (expected ? '?head=' + encodeURIComponent(expected) : ''), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: f });
+    if (r.ok) { box.style.color = 'var(--ok)'; box.textContent = '✔ INTACT : ' + r.messages + ' messages, ' + (r.depth + 1) + ' checkpoints, tête ' + r.head.slice(0, 16) + '…' + (r.matchedExpectedHead ? ' (identique à l’empreinte attendue)' : ' (cohérence interne uniquement : comparez la tête à une empreinte que vous avez gardée)'); }
+    else { box.style.color = 'var(--bad)'; box.textContent = '✘ INVALIDE : ' + r.error; }
+  } catch (e) { box.style.color = 'var(--bad)'; box.textContent = '✘ Vérification impossible : ' + e.message; }
+  $('verify-file').value = '';
+};
+
+$('open-models').onclick = () => { $('models-dlg').showModal(); refreshModels(); };
+$('close-models').onclick = () => $('models-dlg').close();
+$('upload').onclick = () => {
+  const f = $('file').files[0]; const msg = $('up-msg'); msg.className = 'note';
+  if (!f) { msg.textContent = 'Choisissez un fichier .gguf.'; return; }
+  const q = new URLSearchParams({ name: f.name }); const exp = $('expected').value.trim(); if (exp) q.set('sha256', exp);
+  const xhr = new XMLHttpRequest(); xhr.open('POST', '/api/models/upload?' + q); xhr.setRequestHeader('x-mar-app', '1');
+  const prog = $('prog'); prog.hidden = false; prog.value = 0; $('upload').disabled = true;
+  xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) { prog.max = ev.total; prog.value = ev.loaded; msg.textContent = (ev.loaded / 2 ** 30).toFixed(2) + ' / ' + (ev.total / 2 ** 30).toFixed(2) + ' Go'; } };
+  xhr.onload = async () => {
+    $('upload').disabled = false; const d = JSON.parse(xhr.responseText || '{}');
+    if (xhr.status !== 201) { msg.className = 'err'; msg.textContent = 'Refusé : ' + (d.error || xhr.status); return; }
+    msg.textContent = 'Reçu et vérifié (sha256 ' + d.sha256.slice(0, 12) + '…). Enregistrement dans Ollama…';
+    try { const r = await api('/api/models/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file: d.file }) }); msg.textContent = 'Modèle prêt : ' + r.model; await refreshModels(); }
+    catch (err) { msg.className = 'err'; msg.textContent = 'Fichier gardé, mais Ollama a refusé : ' + err.message; }
+  };
+  xhr.onerror = () => { $('upload').disabled = false; msg.className = 'err'; msg.textContent = 'Connexion interrompue : relancez le téléversement.'; };
+  xhr.send(f);
+};
+
+(async () => { await refreshStatus(); await refreshModels().catch(() => {}); await refreshSessions().catch(() => {}); })();
+</script>
+</body>
+</html>

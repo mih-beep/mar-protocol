@@ -16,6 +16,7 @@
     "src",
     "tests",
     "examples",
-    "bench"
+    "bench",
+"app"
   ]
 }
