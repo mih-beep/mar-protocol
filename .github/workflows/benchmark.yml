@@ -1,0 +1,28 @@
+name: Cross-Platform Benchmarks
+
+on:
+  workflow_dispatch: # Permet de lancer le test manuellement d'un clic
+
+jobs:
+  benchmark:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node-version: [22.x] 
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run Ratios Benchmark
+        run: npm run bench:ratios -- --history-tokens 100000 --select-tokens 4000 --markdown
