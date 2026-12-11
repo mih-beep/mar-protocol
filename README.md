@@ -8,6 +8,8 @@ The Idea: From AI Amnesia to Auditable Memory
 
 Large Language Models do not remember what they said. They re-read what you feed them at every turn, and what you feed them is unverified. This creates a massive cognitive burden: you have to repeat your context, re-explain your projects, and hope the AI doesn't hallucinate its own past.
 
+"We tried to build AI like a computer: load everything into RAM (the context window). That's why it fails. The human brain doesn't work that way. We use a small working memory, and a massive long-term memory. We use attention to fetch only what is relevant. MAR applies this cognitive architecture to LLMs: a small native window (working memory), a verifiable Content Store (long-term memory), and a selection layer (attention). We didn't invent something new. We just remembered how the brain works.The best way for man to progress is to draw inspiration from the wonders of nature."
+
 MAR gives AI a memory that proves itself. It operates on two fundamental layers: The Recto (User Experience & Local Multi-Agent) and The Verso (Cryptographic Proof & Compliance).
 
 ---
