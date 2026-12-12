@@ -48,7 +48,8 @@
     "app": "tsx app/server.ts"
   },
   "dependencies": {
-    "diff": "^8.0.0"
+    "diff": "^8.0.0",
+    "mar-protocol": "^1.3.3"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
