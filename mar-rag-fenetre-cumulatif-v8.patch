@@ -1,0 +1,1634 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index c62c14d..421ff2d 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -35,6 +35,23 @@ jobs:
+       - run: npm run example
+       - run: npm pack --dry-run
+ 
++  # Tests sur Windows et macOS (le job ci-dessus reste la référence Linux : build, exemple, pack).
++  cross-platform:
++    runs-on: ${{ matrix.os }}
++    strategy:
++      fail-fast: false
++      matrix:
++        os: [windows-latest, macos-latest]
++        node: [22]
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/setup-node@v4
++        with:
++          node-version: ${{ matrix.node }}
++      - run: npm ci
++      - run: npm run typecheck
++      - run: npm test
++
+   # Non bloquant : signale les vulnérabilités connues des dépendances de production sans faire échouer la CI.
+   audit:
+     runs-on: ubuntu-latest
+diff --git a/app/models.ts b/app/models.ts
+new file mode 100644
+index 0000000..95dc9db
+--- /dev/null
++++ b/app/models.ts
+@@ -0,0 +1,149 @@
++/**
++ * Gestion des modèles quantifiés (GGUF) de l'application : téléversement vérifié, manifeste, enregistrement dans Ollama.
++ * Zéro dépendance. Rien ici ne touche au noyau de MAR.
++ */
++import * as fs from 'node:fs';
++import * as fsp from 'node:fs/promises';
++import * as path from 'node:path';
++import * as crypto from 'node:crypto';
++import { Readable, Transform } from 'node:stream';
++import { pipeline } from 'node:stream/promises';
++import type { IncomingMessage } from 'node:http';
++
++export class ModelError extends Error {
++  constructor(public readonly status: number, message: string) {
++    super(message);
++    this.name = 'ModelError';
++  }
++}
++
++export interface ManifestEntry {
++  file: string;
++  bytes: number;
++  sha256: string;
++  uploadedAt: string;
++}
++
++const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.gguf$/;
++const OLLAMA_NAME_RE = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
++const SHA_RE = /^[0-9a-f]{64}$/;
++
++export class ModelLibrary {
++  private readonly dir: string;
++  private readonly manifestPath: string;
++
++  constructor(dataDir: string, private readonly maxBytes: number) {
++    this.dir = path.join(dataDir, 'models');
++    this.manifestPath = path.join(this.dir, 'manifest.json');
++  }
++
++  async list(): Promise<ManifestEntry[]> {
++    try {
++      const raw = JSON.parse(await fsp.readFile(this.manifestPath, 'utf8')) as ManifestEntry[];
++      return Array.isArray(raw) ? raw : [];
++    } catch (err) {
++      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
++      throw new ModelError(500, 'manifeste des modèles illisible');
++    }
++  }
++
++  private async writeManifest(entries: ManifestEntry[]): Promise<void> {
++    const tmp = this.manifestPath + '.tmp';
++    await fsp.writeFile(tmp, JSON.stringify(entries, null, 2));
++    await fsp.rename(tmp, this.manifestPath);
++  }
++
++  /** Reçoit le fichier en flux : hash calculé au vol, taille bornée, signature GGUF vérifiée, rename atomique. */
++  async upload(file: string, req: IncomingMessage, expectedSha256?: string): Promise<ManifestEntry> {
++    if (!FILE_RE.test(file)) throw new ModelError(400, 'nom de fichier invalide (lettres, chiffres, . _ - ; extension .gguf)');
++    if (expectedSha256 !== undefined && !SHA_RE.test(expectedSha256)) throw new ModelError(400, 'sha256 attendu invalide (64 caractères hexadécimaux)');
++    await fsp.mkdir(this.dir, { recursive: true });
++    if ((await this.list()).some((e) => e.file === file)) throw new ModelError(409, `${file} existe déjà`);
++
++    const declared = Number(req.headers['content-length']);
++    if (Number.isFinite(declared) && declared > this.maxBytes) throw new ModelError(413, `fichier trop gros (limite ${this.maxBytes} octets)`);
++    if (Number.isFinite(declared) && declared > 0) {
++      const st = await fsp.statfs(this.dir);
++      if (st.bavail * st.bsize < declared * 1.02) throw new ModelError(507, 'espace disque insuffisant');
++    }
++
++    const finalPath = path.join(this.dir, file);
++    const partPath = finalPath + '.part';
++    const hash = crypto.createHash('sha256');
++    let bytes = 0;
++    let head = Buffer.alloc(0);
++    const maxBytes = this.maxBytes;
++    const gate = new Transform({
++      transform(chunk: Buffer, _enc, cb) {
++        bytes += chunk.length;
++        if (bytes > maxBytes) return cb(new ModelError(413, 'fichier trop gros'));
++        if (head.length < 4) {
++          head = Buffer.concat([head, chunk.subarray(0, 4 - head.length)]);
++          if (head.length >= 4 && head.toString('latin1') !== 'GGUF') return cb(new ModelError(400, "ce fichier n'est pas un GGUF (signature absente)"));
++        }
++        hash.update(chunk);
++        cb(null, chunk);
++      }
++    });
++    try {
++      await pipeline(req, gate, fs.createWriteStream(partPath, { flags: 'wx' }));
++    } catch (err) {
++      await fsp.rm(partPath, { force: true });
++      if (err instanceof ModelError) throw err;
++      throw new ModelError(400, `téléversement interrompu (${(err as Error).message})`);
++    }
++    if (bytes < 4 || head.toString('latin1') !== 'GGUF') {
++      await fsp.rm(partPath, { force: true });
++      throw new ModelError(400, "ce fichier n'est pas un GGUF (signature absente)");
++    }
++    const sha256 = hash.digest('hex');
++    if (expectedSha256 !== undefined && expectedSha256.toLowerCase() !== sha256) {
++      await fsp.rm(partPath, { force: true });
++      throw new ModelError(422, `empreinte différente de celle attendue (reçu ${sha256})`);
++    }
++    await fsp.rename(partPath, finalPath);
++    const entry: ManifestEntry = { file, bytes, sha256, uploadedAt: new Date().toISOString() };
++    await this.writeManifest([...(await this.list()), entry]);
++    return entry;
++  }
++
++  /**
++   * Enregistre un GGUF téléversé dans Ollama : envoi du blob (adressé par son SHA-256), puis création du modèle.
++   * Le fichier est revérifié avant envoi : s'il a changé sur le disque depuis le téléversement, on refuse.
++   */
++  async register(file: string, modelName: string, ollamaUrl: string, doFetch: typeof fetch = fetch): Promise<void> {
++    if (!OLLAMA_NAME_RE.test(modelName)) throw new ModelError(400, 'nom de modèle invalide (minuscules, chiffres, . _ : -)');
++    const entry = (await this.list()).find((e) => e.file === file);
++    if (!entry) throw new ModelError(404, `${file} n'est pas dans le manifeste`);
++    const full = path.join(this.dir, entry.file);
++    const h = crypto.createHash('sha256');
++    for await (const chunk of fs.createReadStream(full)) h.update(chunk as Buffer);
++    if (h.digest('hex') !== entry.sha256) throw new ModelError(409, `${file} a changé depuis son téléversement : empreinte différente`);
++
++    const base = ollamaUrl.replace(/\/+$/, '');
++    const digest = `sha256:${entry.sha256}`;
++    try {
++      const head = await doFetch(`${base}/api/blobs/${digest}`, { method: 'HEAD' });
++      if (head.status === 404) {
++        const push = await doFetch(`${base}/api/blobs/${digest}`, {
++          method: 'POST',
++          body: Readable.toWeb(fs.createReadStream(full)) as unknown as BodyInit,
++          // @ts-expect-error `duplex` n'est pas encore dans les types DOM de Node
++          duplex: 'half'
++        });
++        if (!push.ok) throw new ModelError(502, `Ollama a refusé le blob : HTTP ${push.status}`);
++      } else if (!head.ok) {
++        throw new ModelError(502, `Ollama a répondu HTTP ${head.status} à la vérification du blob`);
++      }
++      const create = await doFetch(`${base}/api/create`, {
++        method: 'POST',
++        headers: { 'content-type': 'application/json' },
++        body: JSON.stringify({ model: modelName, files: { [entry.file]: digest }, stream: false })
++      });
++      if (!create.ok) throw new ModelError(502, `Ollama a refusé la création : HTTP ${create.status} ${(await create.text().catch(() => '')).slice(0, 200)}`);
++    } catch (err) {
++      if (err instanceof ModelError) throw err;
++      throw new ModelError(502, `Ollama injoignable sur ${base} (${(err as Error).message})`);
++    }
++  }
++}
+diff --git a/app/public/index.html b/app/public/index.html
+new file mode 100644
+index 0000000..cfc1563
+--- /dev/null
++++ b/app/public/index.html
+@@ -0,0 +1,201 @@
++<!doctype html>
++<html lang="fr">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>MAR App</title>
++<style>
++  :root { color-scheme: light dark; --bg:#f7f7f5; --panel:#fff; --ink:#1c1c1a; --mute:#6b6b66; --line:#dcdcd6; --acc:#1d5fd1; --ok:#1a7f4b; --bad:#b3261e; }
++  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --panel:#202020; --ink:#ececea; --mute:#9a9a94; --line:#333330; --acc:#6ea0ff; --ok:#5fcf93; --bad:#ff8a80; } }
++  * { box-sizing: border-box; }
++  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink); height:100vh; display:grid; grid-template-columns: 260px 1fr; }
++  aside { background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
++  aside h1 { font-size:16px; margin:0; padding:14px 14px 4px; }
++  aside .sub { padding:0 14px 10px; color:var(--mute); font-size:12px; }
++  button { font:inherit; cursor:pointer; border:1px solid var(--line); background:var(--panel); color:var(--ink); border-radius:6px; padding:6px 10px; }
++  button.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
++  button:disabled { opacity:.5; cursor:default; }
++  #sessions { overflow:auto; flex:1; padding:6px; }
++  .sess { padding:8px; border-radius:6px; cursor:pointer; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
++  .sess:hover { background:var(--bg); } .sess.on { background:var(--bg); outline:1px solid var(--acc); }
++  .side-foot { padding:10px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:6px; }
++  main { display:flex; flex-direction:column; min-height:0; }
++  header { display:flex; gap:10px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); background:var(--panel); flex-wrap:wrap; }
++  select { font:inherit; padding:5px; border-radius:6px; border:1px solid var(--line); background:var(--panel); color:var(--ink); max-width:260px; }
++  #badge { font-size:12px; padding:2px 8px; border-radius:99px; border:1px solid var(--line); color:var(--mute); }
++  #badge.ok { color:var(--ok); border-color:var(--ok); } #badge.bad { color:var(--bad); border-color:var(--bad); }
++  #log { flex:1; overflow:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
++  .msg { max-width:760px; padding:10px 12px; border-radius:10px; white-space:pre-wrap; word-wrap:break-word; border:1px solid var(--line); background:var(--panel); }
++  .msg.user { align-self:flex-end; border-color:var(--acc); }
++  .meta { font-size:11px; color:var(--mute); margin-top:4px; font-family:ui-monospace, monospace; }
++  .note { color:var(--mute); font-size:13px; }
++  form { display:flex; gap:8px; padding:12px 16px; border-top:1px solid var(--line); background:var(--panel); }
++  textarea { flex:1; font:inherit; resize:none; height:56px; padding:8px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink); }
++  dialog { border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--ink); max-width:560px; width:92vw; }
++  dialog h2 { margin-top:0; font-size:16px; } .row { display:flex; gap:8px; align-items:center; margin:8px 0; flex-wrap:wrap; }
++  progress { width:100%; } .err { color:var(--bad); } code { font-family:ui-monospace, monospace; font-size:12px; }
++</style>
++</head>
++<body>
++<aside>
++  <h1>MAR App</h1>
++  <div class="sub">Mémoire vérifiable, locale</div>
++  <div class="side-foot" style="border-top:0;border-bottom:1px solid var(--line)"><button class="primary" id="new">Nouvelle conversation</button></div>
++  <div id="sessions"></div>
++  <div class="side-foot"><button id="open-models">Modèles (GGUF)</button><div class="note" id="engine-state">…</div></div>
++</aside>
++<main>
++  <header>
++    <label>Modèle <select id="model"></select></label>
++    <label>Fenêtre <input type="range" id="win" min="0" max="6" step="1" value="1" style="vertical-align:middle;width:120px"> <b id="win-val">4000</b> tokens</label>
++    <span id="win-info" tabindex="0" role="note" aria-label="Plus la fenêtre est petite, plus l'IA est rapide et légère. Plus elle est grande, plus elle peut analyser de texte d'un coup. MAR s'occupe du reste sur le disque." title="Plus la fenêtre est petite, plus l'IA est rapide et légère. Plus elle est grande, plus elle peut analyser de texte d'un coup. MAR s'occupe du reste sur le disque." style="cursor:help;border:1px solid var(--line);border-radius:99px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;color:var(--mute)">ⓘ</span>
++    <span id="badge">—</span>
++    <span class="note" id="chain"></span>
++    <span style="flex:1"></span>
++    <button id="export" disabled>Exporter la mémoire</button>
++    <button id="verify">Vérifier un fichier…</button>
++    <input type="file" id="verify-file" accept=".mar,application/json" hidden>
++  </header>
++  <div id="win-warn" hidden style="padding:8px 16px;font-size:13px;color:var(--bad);border-bottom:1px solid var(--line)"></div>
++  <div id="verdict" hidden style="padding:10px 16px;font-size:14px;border-bottom:1px solid var(--line)"></div>
++  <div id="log"><div class="note">Choisissez un modèle, écrivez, fermez la page, revenez : la conversation est relue depuis la chaîne MAR et revérifiée.</div></div>
++  <form id="form">
++    <textarea id="input" placeholder="Votre message (Entrée pour envoyer, Maj+Entrée pour une ligne)" required></textarea>
++    <button class="primary" id="send">Envoyer</button>
++  </form>
++</main>
++
++<dialog id="models-dlg">
++  <h2>Modèles quantifiés</h2>
++  <div class="note">Téléversez un fichier <code>.gguf</code>. Il est vérifié (signature GGUF, empreinte SHA-256) puis enregistré dans Ollama. Les 7B quantifiés pèsent quelques Go : gardez la page ouverte pendant l'envoi.</div>
++  <div class="row"><input type="file" id="file" accept=".gguf"></div>
++  <div class="row"><label>SHA-256 attendu (facultatif) <input id="expected" size="40" placeholder="64 caractères hexadécimaux"></label></div>
++  <div class="row"><button class="primary" id="upload">Téléverser</button><button id="close-models">Fermer</button></div>
++  <progress id="prog" value="0" max="1" hidden></progress>
++  <div id="up-msg" class="note"></div>
++  <h2>Disponibles</h2>
++  <div id="model-list" class="note"></div>
++</dialog>
++
++<script>
++const $ = (id) => document.getElementById(id);
++const H = { 'x-mar-app': '1' };
++let session = null, busy = false;
++const newId = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
++
++async function api(path, opts = {}) {
++  const r = await fetch(path, { ...opts, headers: { ...H, ...(opts.headers || {}) } });
++  const data = await r.json().catch(() => ({}));
++  if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
++  return data;
++}
++
++const WINDOWS = [2000, 4000, 8000, 16000, 32000, 64000, 128000];
++const winSize = () => WINDOWS[Number($('win').value)];
++async function updateWindow() {
++  $('win-val').textContent = winSize(); const box = $('win-warn');
++  try { const c = await api('/api/window-check?size=' + winSize()); box.hidden = c.ok; box.textContent = c.warnings.join(' '); }
++  catch (e) { box.hidden = false; box.textContent = e.message; }
++}
++$('win').oninput = updateWindow;
++function bubble(role, text, meta) {
++  const d = document.createElement('div'); d.className = 'msg ' + role; d.textContent = text;
++  if (meta) { const m = document.createElement('div'); m.className = 'meta'; m.textContent = meta; d.appendChild(m); }
++  $('log').appendChild(d); $('log').scrollTop = $('log').scrollHeight; return d;
++}
++function setBadge(state, text) { const b = $('badge'); b.className = state; b.textContent = text; }
++
++async function refreshStatus() {
++  try {
++    const s = await api('/api/status');
++    $('engine-state').textContent = s.ollama ? 'Ollama connecté' + (s.regulated ? ' · mode régulé' : '') : 'Ollama injoignable (' + s.ollamaUrl + ')';
++  } catch (e) { $('engine-state').textContent = e.message; }
++}
++async function refreshModels() {
++  const sel = $('model'), keep = sel.value; sel.textContent = '';
++  const m = await api('/api/models');
++  for (const x of m.engine) { const o = document.createElement('option'); o.value = o.textContent = x.name; sel.appendChild(o); }
++  if (keep) sel.value = keep;
++  if (!m.engine.length) { const o = document.createElement('option'); o.textContent = m.error || 'aucun modèle'; o.value = ''; sel.appendChild(o); }
++  const list = $('model-list'); list.textContent = '';
++  const add = (t) => { const p = document.createElement('div'); p.textContent = t; list.appendChild(p); };
++  m.engine.forEach((x) => add('Ollama · ' + x.name));
++  m.uploaded.forEach((u) => add('Téléversé · ' + u.file + ' · ' + (u.bytes / 2 ** 30).toFixed(2) + ' Go · sha256 ' + u.sha256.slice(0, 12) + '…'));
++  if (!m.engine.length && !m.uploaded.length) add(m.error || 'Aucun modèle pour l’instant.');
++}
++async function refreshSessions() {
++  const { sessions } = await api('/api/sessions'); const box = $('sessions'); box.textContent = '';
++  for (const s of sessions.reverse()) {
++    const d = document.createElement('div'); d.className = 'sess' + (s.id === session ? ' on' : ''); d.textContent = s.title; d.title = s.title;
++    d.onclick = () => openSession(s.id); box.appendChild(d);
++  }
++}
++async function openSession(id) {
++  session = id; $('log').textContent = ''; setBadge('', '…');
++  const r = await api('/api/sessions/' + encodeURIComponent(id));
++  if (!r.verified) { setBadge('bad', 'chaîne invalide'); bubble('assistant', 'Cette conversation ne passe plus la vérification : ' + r.error); return refreshSessions(); }
++  r.messages.forEach((m) => bubble(m.role, m.content));
++  setBadge('ok', r.head ? 'vérifiée' : 'nouvelle'); $('export').disabled = !r.head; $('chain').textContent = r.head ? 'tête ' + r.head.hash.slice(0, 12) + '… · profondeur ' + r.head.depth : '';
++  refreshSessions();
++}
++$('new').onclick = () => { $('export').disabled = true; session = newId(); $('log').textContent = ''; setBadge('', 'nouvelle'); $('chain').textContent = ''; refreshSessions(); $('input').focus(); };
++
++$('form').onsubmit = async (e) => {
++  e.preventDefault(); if (busy) return;
++  const text = $('input').value.trim(); const model = $('model').value;
++  if (!text) return; if (!model) return bubble('assistant', 'Aucun modèle sélectionné : ouvrez « Modèles ».');
++  if (!session) session = newId();
++  busy = true; $('send').disabled = true; $('input').value = '';
++  bubble('user', text); const wait = bubble('assistant', 'Le modèle réfléchit… (un premier appel peut charger le modèle en mémoire : plusieurs secondes)');
++  try {
++    const t = await api('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session, model, message: text, windowSize: winSize() }) });
++    wait.textContent = t.text;
++    const m = document.createElement('div'); m.className = 'meta';
++    m.textContent = 'checkpoint ' + t.depth + ' · ' + t.hash.slice(0, 12) + '… · contexte ' + t.contextMessages + '/' + t.totalMessages + ' msg · prefill ' + (t.promptTokens ?? '?') + ' tok' + (t.saved ? '' : ' · NON ENREGISTRÉ SUR DISQUE');
++    wait.appendChild(m); $('export').disabled = false; setBadge('ok', 'vérifiée'); $('chain').textContent = 'tête ' + t.hash.slice(0, 12) + '… · profondeur ' + t.depth;
++    refreshSessions();
++  } catch (err) { wait.textContent = 'Échec : ' + err.message + ' (rien n’a été scellé pour ce message)'; wait.classList.add('err'); }
++  finally { busy = false; $('send').disabled = false; $('input').focus(); }
++};
++$('input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); } });
++
++
++function download(path) { const a = document.createElement('a'); a.href = path; a.click(); }
++$('export').onclick = () => { if (!session) return; download('/api/sessions/' + encodeURIComponent(session) + '/export'); setTimeout(() => download('/api/sessions/' + encodeURIComponent(session) + '/proof'), 400); };
++$('verify').onclick = () => $('verify-file').click();
++$('verify-file').onchange = async () => {
++  const f = $('verify-file').files[0]; if (!f) return; const box = $('verdict'); box.hidden = false; box.textContent = 'Vérification de ' + f.name + '…';
++  box.style.color = '';
++  const expected = (prompt('Empreinte de tête attendue (facultatif : collez celle du fichier .proof, ou laissez vide) :') || '').trim();
++  try {
++    const r = await api('/api/verify' + (expected ? '?head=' + encodeURIComponent(expected) : ''), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: f });
++    if (r.ok) { box.style.color = 'var(--ok)'; box.textContent = '✔ INTACT : ' + r.messages + ' messages, ' + (r.depth + 1) + ' checkpoints, tête ' + r.head.slice(0, 16) + '…' + (r.matchedExpectedHead ? ' (identique à l’empreinte attendue)' : ' (cohérence interne uniquement : comparez la tête à une empreinte que vous avez gardée)'); }
++    else { box.style.color = 'var(--bad)'; box.textContent = '✘ INVALIDE : ' + r.error; }
++  } catch (e) { box.style.color = 'var(--bad)'; box.textContent = '✘ Vérification impossible : ' + e.message; }
++  $('verify-file').value = '';
++};
++
++$('open-models').onclick = () => { $('models-dlg').showModal(); refreshModels(); };
++$('close-models').onclick = () => $('models-dlg').close();
++$('upload').onclick = () => {
++  const f = $('file').files[0]; const msg = $('up-msg'); msg.className = 'note';
++  if (!f) { msg.textContent = 'Choisissez un fichier .gguf.'; return; }
++  const q = new URLSearchParams({ name: f.name }); const exp = $('expected').value.trim(); if (exp) q.set('sha256', exp);
++  const xhr = new XMLHttpRequest(); xhr.open('POST', '/api/models/upload?' + q); xhr.setRequestHeader('x-mar-app', '1');
++  const prog = $('prog'); prog.hidden = false; prog.value = 0; $('upload').disabled = true;
++  xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) { prog.max = ev.total; prog.value = ev.loaded; msg.textContent = (ev.loaded / 2 ** 30).toFixed(2) + ' / ' + (ev.total / 2 ** 30).toFixed(2) + ' Go'; } };
++  xhr.onload = async () => {
++    $('upload').disabled = false; const d = JSON.parse(xhr.responseText || '{}');
++    if (xhr.status !== 201) { msg.className = 'err'; msg.textContent = 'Refusé : ' + (d.error || xhr.status); return; }
++    msg.textContent = 'Reçu et vérifié (sha256 ' + d.sha256.slice(0, 12) + '…). Enregistrement dans Ollama…';
++    try { const r = await api('/api/models/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file: d.file }) }); msg.textContent = 'Modèle prêt : ' + r.model; await refreshModels(); }
++    catch (err) { msg.className = 'err'; msg.textContent = 'Fichier gardé, mais Ollama a refusé : ' + err.message; }
++  };
++  xhr.onerror = () => { $('upload').disabled = false; msg.className = 'err'; msg.textContent = 'Connexion interrompue : relancez le téléversement.'; };
++  xhr.send(f);
++};
++
++(async () => { try { const s = await api('/api/status'); const i = WINDOWS.indexOf(s.windowSize); $('win').value = i >= 0 ? i : 1; } catch (e) {} updateWindow(); await refreshStatus(); await refreshModels().catch(() => {}); await refreshSessions().catch(() => {}); })();
++</script>
++</body>
++</html>
+diff --git a/app/server.ts b/app/server.ts
+new file mode 100644
+index 0000000..0e6f4f1
+--- /dev/null
++++ b/app/server.ts
+@@ -0,0 +1,305 @@
++/**
++ * MAR App : interface locale de référence pour MAR. Une application HÔTE : elle utilise le SDK, ne le modifie pas.
++ *
++ *   npm run app            puis ouvrir http://127.0.0.1:8787
++ *
++ * Variables : MAR_APP_PORT (8787), MAR_APP_DATA (./data/app), OLLAMA_URL (http://localhost:11434),
++ *             MAR_WINDOW_SIZE ou --window-size=4000 (fenêtre active, défaut 4000 ; ancien nom : MAR_BUDGET),
++ *             MAR_APP_RAG (module d'un RAG, ex. ./plugins/example-rag.ts), MAR_HMAC_KEY (≥ 32 octets : état chiffré de MAC), MAR_APP_MAX_MODEL_GB (100).
++ *
++ * Sécurité : écoute 127.0.0.1 uniquement ; refuse les Host étrangers (DNS rebinding) ; toute écriture exige l'en-tête
++ * `x-mar-app: 1` (une page web tierce ne peut pas l'envoyer sans pré-vol, qu'on ne répond jamais) et un Origin identique.
++ * Pas d'authentification : c'est une application mono-utilisateur sur la machine locale. Ne l'exposez pas sur un réseau.
++ */
++import * as http from 'node:http';
++import * as fsp from 'node:fs/promises';
++import * as path from 'node:path';
++import { fileURLToPath, pathToFileURL } from 'node:url';
++import { MAROllama, MARContentStore, MARStorage, decodeMessage, assertWindowSize, checkWindowSize, MAR_DEFAULT_WINDOW, MAR_MIN_WINDOW, MAR_MAX_WINDOW, type MAR_RAG_Interface } from '../src/index.js';
++import { ModelLibrary, ModelError } from './models.js';
++
++export interface AppOptions {
++  dataDir: string;
++  ollamaUrl: string;
++  /** Fenêtre active par défaut, en tokens estimés. */
++  windowSize: number;
++  /** Moteur de recherche branché (MAR_RAG_Interface). Sans lui : derniers messages dans la fenêtre. */
++  rag?: MAR_RAG_Interface;
++  hmacKey?: string;
++  maxModelBytes: number;
++  fetch?: typeof fetch;
++}
++
++const SESSION_RE = /^[A-Za-z0-9_-]{1,64}$/;
++const MAX_JSON = 1_000_000;
++const MAX_MESSAGE_CHARS = 100_000;
++const HERE = path.dirname(fileURLToPath(import.meta.url));
++
++export async function createApp(opts: AppOptions): Promise<http.Server> {
++  await fsp.mkdir(opts.dataDir, { recursive: true });
++  const doFetch = opts.fetch ?? fetch;
++  const storage = new MARStorage(path.join(opts.dataDir, 'sessions.json'), opts.hmacKey ? { hmacKey: opts.hmacKey, backup: true } : { backup: true });
++  const store = new MARContentStore();
++  const snap = await storage.load(); // lève si corrompu : on ne reprend jamais un état douteux
++  if (snap) store.importState(snap);
++  const library = new ModelLibrary(opts.dataDir, opts.maxModelBytes);
++  const html = await fsp.readFile(path.join(HERE, 'public', 'index.html'));
++
++  const titles = new Map<string, string>();
++  const titleOf = (id: string): string => {
++    if (!titles.has(id)) {
++      const first = store.fullHistory(id).map(decodeMessage).find((m) => m.role === 'user');
++      titles.set(id, (first?.content ?? id).slice(0, 60));
++    }
++    return titles.get(id)!;
++  };
++  const busy = new Set<string>();
++  let saveQueue: Promise<unknown> = Promise.resolve();
++  const persist = () => {
++    const run = saveQueue.then(() => storage.save(store.exportState()));
++    saveQueue = run.catch(() => undefined);
++    return run;
++  };
++
++  const send = (res: http.ServerResponse, status: number, body: unknown) => {
++    const data = JSON.stringify(body);
++    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
++    res.end(data);
++  };
++  const readJson = async (req: http.IncomingMessage): Promise<Record<string, unknown>> => {
++    const chunks: Buffer[] = [];
++    let n = 0;
++    for await (const c of req) {
++      n += (c as Buffer).length;
++      if (n > MAX_JSON) throw new ModelError(413, 'corps trop gros');
++      chunks.push(c as Buffer);
++    }
++    try {
++      const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
++      if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new Error();
++      return v as Record<string, unknown>;
++    } catch {
++      throw new ModelError(400, 'JSON invalide');
++    }
++  };
++
++
++  // --- Export / vérification d'un fichier .mar ------------------------------------------------------------------
++  const EXPORT_FORMAT = 'MAR-EXPORT/1';
++  const MAX_EXPORT_BYTES = 256 * 2 ** 20;
++  const readBody = async (req: http.IncomingMessage, limit: number): Promise<Buffer> => {
++    const chunks: Buffer[] = [];
++    let n = 0;
++    for await (const c of req) {
++      n += (c as Buffer).length;
++      if (n > limit) throw new ModelError(413, 'fichier trop gros');
++      chunks.push(c as Buffer);
++    }
++    return Buffer.concat(chunks);
++  };
++  /** Une session = sa chaîne de checkpoints + le contenu scellé de chacun. Refusé si la chaîne vivante ne se vérifie plus. */
++  const buildExport = (id: string) => {
++    const head = store.headOf(id);
++    if (!head) return null;
++    const messages = store.fullHistory(id).length; // lève si la chaîne ou un lot est altéré : on n'exporte pas un état douteux
++    const checkpoints: Record<string, unknown> = {};
++    const patches: Record<string, string[]> = {};
++    for (let cp: ReturnType<typeof store.lookup> = head; cp; ) {
++      checkpoints[cp.hash] = cp;
++      patches[cp.hash] = [...(store.contentOf(cp.hash) ?? [])];
++      const key: string | null = cp.parentHash ?? cp.parentSessionHash ?? null;
++      cp = key === null ? undefined : store.lookup(key);
++    }
++    const file = { format: EXPORT_FORMAT, session: id, exportedAt: new Date().toISOString(), head: { hash: head.hash, depth: head.depth }, messages, state: { headHash: null, checkpoints, pointers: { [id]: head.hash }, patches } };
++    const proof = { format: 'MAR-PROOF/1', session: id, exportedAt: file.exportedAt, head: file.head, messages };
++    return { file, proof };
++  };
++  /** Vérifie un .mar dans un store VIDE : chaque checkpoint, chaque racine de Merkle et chaque maillon sont recalculés. */
++  const verifyExport = (raw: Buffer, expectedHead?: string): { ok: boolean; [k: string]: unknown } => {
++    let doc: any;
++    try { doc = JSON.parse(raw.toString('utf8')); } catch { return { ok: false, error: "ce n'est pas un fichier .mar (JSON illisible)" }; }
++    if (!doc || doc.format !== EXPORT_FORMAT || typeof doc.session !== 'string' || !SESSION_RE.test(doc.session) || typeof doc.state !== 'object' || doc.state === null) {
++      return { ok: false, error: "ce n'est pas un fichier .mar de cette application (format inconnu)" };
++    }
++    try {
++      const fresh = new MARContentStore();
++      fresh.importState(doc.state);
++      const head = fresh.headOf(doc.session);
++      if (!head || Object.keys(doc.state.pointers).length !== 1) throw new Error('tête de session absente ou ambiguë');
++      if (doc.head?.hash !== head.hash || doc.head?.depth !== head.depth) throw new Error("la tête annoncée ne correspond pas à la chaîne");
++      const messages = fresh.fullHistory(doc.session).map(decodeMessage).length;
++      if (expectedHead !== undefined && expectedHead !== head.hash) {
++        return { ok: false, error: `cohérent en interne, mais la tête (${head.hash}) n'est pas celle attendue (${expectedHead}) : l'historique a pu être réécrit en entier`, head: head.hash, depth: head.depth, messages };
++      }
++      return { ok: true, session: doc.session, head: head.hash, depth: head.depth, messages, matchedExpectedHead: expectedHead !== undefined };
++    } catch (err) {
++      return { ok: false, error: (err as Error).message };
++    }
++  };
++
++  const server = http.createServer(async (req, res) => {
++    try {
++      const host = (req.headers.host ?? '').replace(/:\d+$/, '');
++      if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) return send(res, 403, { error: 'hôte refusé' });
++      const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
++      const method = req.method ?? 'GET';
++      if (method !== 'GET' && method !== 'HEAD') {
++        if (req.headers['x-mar-app'] !== '1') return send(res, 403, { error: 'en-tête x-mar-app requis' });
++        const origin = req.headers.origin;
++        if (origin !== undefined && origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'origine refusée' });
++      }
++
++      if (method === 'GET' && url.pathname === '/') {
++        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'" });
++        return void res.end(html);
++      }
++
++      if (method === 'GET' && url.pathname === '/api/status') {
++        let ollama = false;
++        try { ollama = (await doFetch(`${opts.ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(3000) })).ok; } catch { /* injoignable */ }
++        return send(res, 200, { ollama, ollamaUrl: opts.ollamaUrl, regulated: Boolean(opts.hmacKey), windowSize: opts.windowSize, windowMin: MAR_MIN_WINDOW, windowMax: MAR_MAX_WINDOW, rag: Boolean(opts.rag) });
++      }
++
++      if (method === 'GET' && url.pathname === '/api/models') {
++        let engine: { name: string; size?: number }[] = [];
++        let error: string | undefined;
++        try {
++          const r = await doFetch(`${opts.ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(5000) });
++          if (!r.ok) throw new Error(`HTTP ${r.status}`);
++          engine = ((await r.json()) as { models?: { name: string; size?: number }[] }).models ?? [];
++        } catch (err) {
++          error = `Ollama injoignable (${(err as Error).message})`;
++        }
++        return send(res, 200, { engine, uploaded: await library.list(), error });
++      }
++
++      if (method === 'POST' && url.pathname === '/api/models/upload') {
++        const file = url.searchParams.get('name') ?? '';
++        const entry = await library.upload(file, req, url.searchParams.get('sha256')?.toLowerCase() ?? undefined);
++        return send(res, 201, entry);
++      }
++
++      if (method === 'POST' && url.pathname === '/api/models/register') {
++        const b = await readJson(req);
++        const file = String(b.file ?? '');
++        const name = String(b.name ?? file.replace(/\.gguf$/, '').toLowerCase().replace(/[^a-z0-9._-]/g, '-'));
++        await library.register(file, name, opts.ollamaUrl, doFetch);
++        return send(res, 200, { ok: true, model: name });
++      }
++
++      if (method === 'GET' && url.pathname === '/api/window-check') {
++        const size = Number(url.searchParams.get('size'));
++        try { assertWindowSize(size); } catch (err) { return send(res, 400, { error: (err as Error).message }); }
++        return send(res, 200, checkWindowSize(size));
++      }
++
++      if (method === 'GET' && url.pathname === '/api/sessions') {
++        const ids = Object.keys(store.exportState().pointers);
++        return send(res, 200, { sessions: ids.map((id) => ({ id, title: titleOf(id), depth: store.headOf(id)?.depth ?? 0 })) });
++      }
++
++      const ex = /^\/api\/sessions\/([^/]+)\/(export|proof)$/.exec(url.pathname);
++      if (method === 'GET' && ex) {
++        const id = decodeURIComponent(ex[1]);
++        if (!SESSION_RE.test(id)) return send(res, 400, { error: 'identifiant de session invalide' });
++        let built: ReturnType<typeof buildExport>;
++        try { built = buildExport(id); } catch (err) { return send(res, 409, { error: `export refusé : ${(err as Error).message}` }); }
++        if (!built) return send(res, 404, { error: 'session vide ou inconnue' });
++        const isProof = ex[2] === 'proof';
++        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="${id}${isProof ? '.mar.proof.json' : '.mar'}"`, 'cache-control': 'no-store' });
++        return void res.end(JSON.stringify(isProof ? built.proof : built.file));
++      }
++
++      if (method === 'POST' && url.pathname === '/api/verify') {
++        const expected = url.searchParams.get('head') ?? undefined;
++        if (expected !== undefined && !/^[0-9a-f]{64}$/.test(expected)) return send(res, 400, { error: 'empreinte attendue invalide (64 hexadécimaux)' });
++        return send(res, 200, verifyExport(await readBody(req, MAX_EXPORT_BYTES), expected));
++      }
++
++      const m = /^\/api\/sessions\/([^/]+)$/.exec(url.pathname);
++      if (method === 'GET' && m) {
++        const id = decodeURIComponent(m[1]);
++        if (!SESSION_RE.test(id)) return send(res, 400, { error: 'identifiant de session invalide' });
++        const head = store.headOf(id);
++        if (!head) return send(res, 200, { id, messages: [], verified: true, head: null });
++        try {
++          const messages = store.fullHistory(id).map(decodeMessage); // chaîne + racines Merkle revérifiées
++          return send(res, 200, { id, messages, verified: true, head: { depth: head.depth, hash: head.hash } });
++        } catch (err) {
++          return send(res, 200, { id, messages: [], verified: false, error: (err as Error).message });
++        }
++      }
++
++      if (method === 'POST' && url.pathname === '/api/chat') {
++        const b = await readJson(req);
++        const session = String(b.session ?? '');
++        const model = String(b.model ?? '');
++        const message = typeof b.message === 'string' ? b.message : '';
++        if (!SESSION_RE.test(session)) return send(res, 400, { error: 'identifiant de session invalide' });
++        if (model.length === 0 || model.length > 200) return send(res, 400, { error: 'modèle manquant' });
++        if (message.length === 0 || message.length > MAX_MESSAGE_CHARS) return send(res, 400, { error: `message vide ou trop long (max ${MAX_MESSAGE_CHARS})` });
++        let windowSize = opts.windowSize;
++        if (b.windowSize !== undefined) {
++          try { windowSize = assertWindowSize(b.windowSize); } catch (err) { return send(res, 400, { error: (err as Error).message }); }
++        }
++        if (busy.has(session)) return send(res, 409, { error: 'un tour est déjà en cours sur cette session' });
++        busy.add(session);
++        try {
++          // Une instance par requête : elle repart de la tête du store, jamais d'un état d'agent périmé.
++          const warnings: string[] = [];
++          const mar = new MAROllama({ model, baseUrl: opts.ollamaUrl, windowSize, rag: opts.rag, store, fetch: doFetch, onWarning: (w) => warnings.push(w) });
++          const turn = await mar.chat(session, message);
++          titleOf(session);
++          let saved = true;
++          try { await persist(); } catch { saved = false; }
++          return send(res, 200, {
++            text: turn.text, depth: turn.checkpoint.depth, hash: turn.checkpoint.hash,
++            promptTokens: turn.promptTokens, windowSize, warnings, rag: turn.rag, contextMessages: turn.contextMessages, totalMessages: turn.totalMessages,
++            saved, ...(saved ? {} : { warning: "le tour est scellé en mémoire mais l'écriture sur disque a échoué" })
++          });
++        } finally {
++          busy.delete(session);
++        }
++      }
++
++      return send(res, 404, { error: 'introuvable' });
++    } catch (err) {
++      if (err instanceof ModelError) return send(res, err.status, { error: err.message });
++      const msg = (err as Error).message ?? 'erreur';
++      return send(res, /\[MAR-Ollama\]/.test(msg) ? 502 : 500, { error: msg });
++    }
++  });
++  return server;
++}
++
++/** `--window-size=4000` en ligne de commande, sinon MAR_WINDOW_SIZE (ou l'ancien MAR_BUDGET), sinon 4000. */
++function windowFromEnv(): number {
++  const flag = process.argv.find((a) => a.startsWith('--window-size='));
++  return Number(flag ? flag.split('=')[1] : (process.env.MAR_WINDOW_SIZE ?? process.env.MAR_BUDGET ?? MAR_DEFAULT_WINDOW));
++}
++
++/** MAR_APP_RAG=./plugins/example-rag.ts : module dont l'export par défaut est une classe (ou un objet) MAR_RAG_Interface. */
++async function ragFromEnv(): Promise<MAR_RAG_Interface | undefined> {
++  const file = process.env.MAR_APP_RAG;
++  if (!file) return undefined;
++  const mod = await import(pathToFileURL(path.resolve(file)).href);
++  const exported = mod.default ?? mod.rag;
++  const rag = typeof exported === 'function' ? new exported() : exported;
++  if (typeof rag?.search !== 'function') throw new Error(`MAR_APP_RAG : ${file} doit exporter par défaut un objet ou une classe avec search(query, maxTokens)`);
++  return rag;
++}
++
++async function main() {
++  const port = Number(process.env.MAR_APP_PORT ?? 8787);
++  const server = await createApp({
++    dataDir: process.env.MAR_APP_DATA ?? './data/app',
++    ollamaUrl: process.env.OLLAMA_URL ?? 'http://localhost:11434',
++    windowSize: assertWindowSize(windowFromEnv()),
++    rag: await ragFromEnv(),
++    hmacKey: process.env.MAR_HMAC_KEY,
++    maxModelBytes: Number(process.env.MAR_APP_MAX_MODEL_GB ?? 100) * 2 ** 30
++  });
++  server.listen(port, '127.0.0.1', () => console.log(`MAR App : http://127.0.0.1:${port}  (Ollama : ${process.env.OLLAMA_URL ?? 'http://localhost:11434'})`));
++}
++
++if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+diff --git a/examples/ollama-chat.ts b/examples/ollama-chat.ts
+index 96829c7..4b05d95 100644
+--- a/examples/ollama-chat.ts
++++ b/examples/ollama-chat.ts
+@@ -3,6 +3,7 @@
+ //
+ //   Avec Ollama (ollama serve, puis ollama pull llama3.2) :
+ //     npx tsx examples/ollama-chat.ts "Mon code de test est 4242." "Quel est mon code ?"
++//     npx tsx examples/ollama-chat.ts --window-size=8000 "Bonjour"   (fenêtre active en tokens ; défaut 4000)
+ //     OLLAMA_MODEL=mistral OLLAMA_URL=http://localhost:11434 npx tsx examples/ollama-chat.ts "Bonjour"
+ //   Sans Ollama (faux serveur local, pour essayer la plomberie) :
+ //     npx tsx examples/ollama-chat.ts --fake "Bonjour" "Encore moi"
+@@ -15,7 +16,8 @@ import { MAROllama, MARContentStore, MARStorage } from '../src/index.js';
+ 
+ const args = process.argv.slice(2);
+ const fake = args.includes('--fake');
+-const prompts = args.filter((a) => a !== '--fake');
++const windowFlag = args.find((a) => a.startsWith('--window-size='));
++const prompts = args.filter((a) => a !== '--fake' && !a.startsWith('--window-size='));
+ if (prompts.length === 0) {
+   console.error('Usage : npx tsx examples/ollama-chat.ts [--fake] "message 1" "message 2" ...');
+   process.exit(2);
+@@ -44,7 +46,7 @@ const store = new MARContentStore();
+ const snap = await storage.load(); // lève si le fichier est corrompu : on ne reprend jamais un état douteux
+ if (snap) store.importState(snap);
+ 
+-const mar = new MAROllama({ model: process.env.OLLAMA_MODEL ?? 'llama3.2', baseUrl, store, budgetTokens: Number(process.env.MAR_BUDGET ?? 2000) });
++const mar = new MAROllama({ model: process.env.OLLAMA_MODEL ?? 'llama3.2', baseUrl, store, windowSize: Number(windowFlag ? windowFlag.split('=')[1] : (process.env.MAR_WINDOW_SIZE ?? process.env.MAR_BUDGET ?? 4000)) });
+ console.log(`Historique repris et vérifié : ${mar.history('chat').length} message(s)${fake ? ' | moteur : faux Ollama local' : ` | Ollama : ${baseUrl}`}`);
+ 
+ try {
+diff --git a/package.json b/package.json
+index 84ece4d..4a3e680 100644
+--- a/package.json
++++ b/package.json
+@@ -44,7 +44,8 @@
+     "example:ollama": "tsx examples/ollama-chat.ts",
+     "example:chat": "tsx examples/engines/chat-session.ts",
+     "bench": "tsx bench/bench.ts",
+-    "bench:ratios": "tsx bench/ratios.ts"
++    "bench:ratios": "tsx bench/ratios.ts",
++    "app": "tsx app/server.ts"
+   },
+   "dependencies": {
+     "diff": "^8.0.0"
+diff --git a/plugins/example-rag.ts b/plugins/example-rag.ts
+new file mode 100644
+index 0000000..01af522
+--- /dev/null
++++ b/plugins/example-rag.ts
+@@ -0,0 +1,42 @@
++/**
++ * Exemple de RAG branché sur MAR : un FAUX moteur de recherche (recouvrement de mots-clés) pour montrer le contrat.
++ *
++ * Le point important : LE RAG EST LE CERVEAU DE LA RECHERCHE. C'est lui qui décide quels passages remontent, avec l'algorithme
++ * de votre choix (BM25, vecteurs, Qdrant, LlamaIndex...). MAR ne cherche rien : il vérifie que ce qui remonte est bien du
++ * contenu qu'il a scellé, intact, et que le tout tient dans la fenêtre (`windowSize`).
++ *
++ * Pour que MAR puisse vérifier, chaque passage renvoyé porte sa référence { checkpointHash, index }. Un vrai RAG la stocke
++ * à l'ingestion (par exemple comme charge utile d'un point Qdrant) et la renvoie telle quelle. Ici, pour rester court, l'exemple
++ * relit le contenu scellé à chaque recherche (`sealedItems`, O(N)) : ne faites pas cela sur un gros historique.
++ *
++ * Utilisation :
++ *   const mar = new MAROllama({ model: 'llama3.2', windowSize: 4000, rag: new ExampleKeywordRag() });
++ *   MAR_APP_RAG=./plugins/example-rag.ts npm run app
++ */
++import { sealedItems, type ContextToken, type MARRagContext, type MAR_RAG_Interface } from '../src/index.js';
++
++const words = (s: string) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3));
++const tokens = (s: string) => Math.ceil(Buffer.byteLength(s, 'utf8') / 4);
++
++export class ExampleKeywordRag implements MAR_RAG_Interface {
++  async search(query: string, maxTokens: number, context?: MARRagContext): Promise<ContextToken[]> {
++    if (!context) return []; // ce faux RAG n'a pas d'index propre : il lit le contenu scellé
++    const q = words(query);
++    const scored = sealedItems(context.store, context.tabId)
++      .map((item, position) => ({ item, position, score: [...words(item.text)].filter((w) => q.has(w)).length }))
++      .filter((x) => x.score > 0)
++      .sort((a, b) => b.score - a.score || b.position - a.position); // meilleur score, puis le plus récent
++
++    const out: ContextToken[] = [];
++    let used = 0;
++    for (const { item } of scored) {
++      const t = tokens(item.text);
++      if (used + t > maxTokens) continue;
++      out.push({ text: item.text, role: item.role, ref: item.ref }); // la référence permet la vérification par MAR
++      used += t;
++    }
++    return out;
++  }
++}
++
++export default ExampleKeywordRag;
+diff --git a/src/adapters/mar-ollama.ts b/src/adapters/mar-ollama.ts
+index 0dabffe..af266e2 100644
+--- a/src/adapters/mar-ollama.ts
++++ b/src/adapters/mar-ollama.ts
+@@ -20,6 +20,10 @@
+ import { MARAgent } from './mar-agent.js';
+ import { MARContentStore } from '../content-store.js';
+ import type { MARCheckpoint } from '../mar-core.js';
++import {
++  MARRagError, MAR_DEFAULT_WINDOW, assertWindowSize, checkWindowSize, fitToBudget, recentSealed, verifyContextTokens,
++  type MARHardware, type MAR_RAG_Interface
++} from '../rag.js';
+ 
+ export type MAROllamaRole = 'user' | 'assistant';
+ 
+@@ -40,8 +44,31 @@ export interface MAROllamaOptions {
+   model: string;
+   /** Adresse d'Ollama. Défaut : http://localhost:11434 */
+   baseUrl?: string;
+-  /** Budget de contexte, en tokens estimés (octets / 4). Défaut : 2000. */
++  /** Budget de contexte, en tokens estimés (octets / 4). Ancien nom de `windowSize` ; défaut : 4000 si aucun des deux n'est donné. */
+   budgetTokens?: number;
++  /**
++   * « Curseur de tokens » : taille de la fenêtre active envoyée au modèle (estimation octets / 4). Défaut : 4000.
++   * Validée (entier entre 256 et 10 000 000) et comparée à la mémoire de la machine : voir `onWarning`.
++   * Si vous le donnez, `num_ctx` est transmis à Ollama (fenêtre + marge de réponse) sauf si vous l'avez fixé vous-même ;
++   * sans cela Ollama tronque silencieusement au contexte par défaut du modèle.
++   */
++  windowSize?: number;
++  /** Matériel connu, pour affiner l'avertissement de saturation (RAM totale/libre, taille du modèle, KV cache par token). */
++  hardware?: MARHardware;
++  /** Reçoit les avertissements de saturation mémoire. Défaut : console.warn. */
++  onWarning?: (message: string) => void;
++  /**
++   * Moteur de recherche branché (voir MAR_RAG_Interface). Sans lui : sélection par défaut (derniers messages dans la fenêtre).
++   * Avec lui, à chaque tour : les `recentMessages` derniers messages sont gardés, le RAG reçoit le reste du budget,
++   * et ses passages sont vérifiés contre le contenu scellé avant d'être envoyés.
++   */
++  rag?: MAR_RAG_Interface;
++  /** Avec un RAG : nombre de derniers messages toujours gardés (continuité de la conversation). Défaut : 2. */
++  recentMessages?: number;
++  /** Avec un RAG : accepter les passages sans référence (non vérifiables). Défaut : false, ils sont écartés. */
++  allowUnverifiedRag?: boolean;
++  /** Marge de tokens laissée à la réponse quand `num_ctx` est fixé automatiquement. Défaut : 1024. */
++  replyReserveTokens?: number;
+   /** Message système envoyé à chaque appel. Il n'est pas scellé : il appartient à la configuration, pas à la mémoire. */
+   system?: string;
+   /** Options du moteur transmises telles quelles (temperature, num_ctx...). */
+@@ -65,6 +92,8 @@ export interface MAROllamaTurn {
+   /** Messages envoyés au modèle / messages en mémoire avant ce tour. */
+   contextMessages: number;
+   totalMessages: number;
++  /** Présent seulement avec un RAG : ce qu'il a remonté et ce que MAR en a retenu après vérification. */
++  rag?: { returned: number; verified: number; unverified: number; rejected: { reason: string; text: string }[]; budgetTokens: number };
+ }
+ 
+ export const estimateTokens = (s: string): number => Math.ceil(new TextEncoder().encode(s).length / 4);
+@@ -112,16 +141,34 @@ export class MAROllama {
+   private readonly timeoutMs: number;
+   private readonly select: (h: readonly MAROllamaMessage[], b: number) => MAROllamaMessage[];
+   private readonly doFetch: typeof fetch;
++  private readonly rag?: MAR_RAG_Interface;
++  private readonly recentMessages: number;
++  private readonly allowUnverifiedRag: boolean;
++  public readonly windowSize: number;
+   private readonly busy = new Set<string>();
+ 
+   constructor(options: MAROllamaOptions) {
+     if (typeof options?.model !== 'string' || options.model.length === 0) throw new MAROllamaError('`model` est obligatoire');
+     this.model = options.model;
+     this.baseUrl = (options.baseUrl ?? 'http://localhost:11434').replace(/\/+$/, '');
+-    this.budget = options.budgetTokens ?? 2000;
++    if (options.windowSize !== undefined && options.budgetTokens !== undefined && options.windowSize !== options.budgetTokens) {
++      throw new MAROllamaError('`windowSize` et `budgetTokens` désignent la même chose : donnez-en un seul');
++    }
++    this.budget = options.windowSize ?? options.budgetTokens ?? MAR_DEFAULT_WINDOW;
+     if (!Number.isSafeInteger(this.budget) || this.budget <= 0) throw new MAROllamaError('`budgetTokens` doit être un entier positif');
++    this.windowSize = this.budget;
+     this.system = options.system;
+-    this.ollamaOptions = options.ollamaOptions ?? {};
++    const explicit = options.windowSize !== undefined;
++    if (explicit) {
++      try { assertWindowSize(options.windowSize); } catch (err) { throw new MAROllamaError((err as MARRagError).message); }
++      for (const w of checkWindowSize(options.windowSize!, options.hardware).warnings) (options.onWarning ?? ((m) => console.warn(`[MAR] ${m}`)))(w);
++    }
++    this.ollamaOptions = { ...(options.ollamaOptions ?? {}) };
++    if (explicit && this.ollamaOptions.num_ctx === undefined) this.ollamaOptions.num_ctx = this.budget + (options.replyReserveTokens ?? 1024);
++    this.rag = options.rag;
++    this.recentMessages = options.recentMessages ?? 2;
++    if (!Number.isSafeInteger(this.recentMessages) || this.recentMessages < 0) throw new MAROllamaError('`recentMessages` doit être un entier positif ou nul');
++    this.allowUnverifiedRag = options.allowUnverifiedRag ?? false;
+     this.timeoutMs = options.timeoutMs ?? 120_000;
+     this.select = options.select ?? selectRecentWithinBudget;
+     this.doFetch = options.fetch ?? fetch;
+@@ -146,8 +193,37 @@ export class MAROllama {
+         const head = this.store.headOf(tabId);
+         if (head) this.agent.restoreTab(tabId, head, this.store.lookup);
+       }
+-      const history = this.history(tabId);
+-      const context = this.select(history, this.budget);
++      let ragReport: MAROllamaTurn['rag'];
++      let history: MAROllamaMessage[];
++      let context: MAROllamaMessage[];
++      if (this.rag) {
++        // Chemin RAG : on ne relit que les derniers lots + ceux que le RAG désigne (plus de relecture complète à chaque tour).
++        const recent = recentSealed(this.store, tabId, this.recentMessages).map((i) => ({ role: i.role, content: i.text, key: `${i.ref.checkpointHash}:${i.ref.index}` }));
++        const ragBudget = Math.max(0, this.budget - estimateTokens(userText) - recent.reduce((n, m) => n + estimateTokens(m.content), 0));
++        let found;
++        try {
++          found = ragBudget > 0 ? await this.rag.search(userText, ragBudget, { tabId, store: this.store }) : [];
++        } catch (err) {
++          throw new MAROllamaError(`le RAG a échoué : ${(err as Error).message}`);
++        }
++        if (!Array.isArray(found)) throw new MAROllamaError('le RAG doit renvoyer un tableau de passages');
++        const checked = verifyContextTokens(this.store, found, this.allowUnverifiedRag);
++        const recentKeys = new Set(recent.map((m) => m.key));
++        const fresh = checked.accepted.filter((p) => !(p.ref && recentKeys.has(`${p.ref.checkpointHash}:${p.ref.index}`)));
++        const kept = fitToBudget(fresh, ragBudget);
++        context = [...kept.map((p) => ({ role: p.role, content: p.text })), ...recent.map(({ role, content }) => ({ role, content }))];
++        history = [];
++        ragReport = {
++          returned: found.length,
++          verified: kept.filter((p) => p.verified).length,
++          unverified: kept.filter((p) => !p.verified).length,
++          rejected: checked.rejected.map((r) => ({ reason: r.reason, text: String(r.token?.text ?? '').slice(0, 80) })),
++          budgetTokens: ragBudget
++        };
++      } else {
++        history = this.history(tabId);
++        context = this.select(history, this.budget);
++      }
+       const messages = [
+         ...(this.system ? [{ role: 'system', content: this.system }] : []),
+         ...context,
+@@ -167,7 +243,9 @@ export class MAROllama {
+           promptTokens: reply.promptTokens,
+           completionTokens: reply.completionTokens,
+           contextMessages: context.length,
+-          totalMessages: history.length
++          // avec un RAG l'historique n'est pas relu en entier : estimation à 2 messages par échange (ce que scelle cet adaptateur)
++          totalMessages: this.rag ? ((this.store.headOf(tabId)?.depth ?? -1) + 1) * 2 : history.length,
++          ...(ragReport ? { rag: ragReport } : {})
+         };
+       } catch (err) {
+         this.agent.closeTab(tabId, { discardPending: true });
+diff --git a/src/index.ts b/src/index.ts
+index 352bae8..dd60cdc 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -13,3 +13,4 @@ export * from './anchor.js';
+ export * from './regulated.js';
+ export * from './history.js';
+ export * from './adapters/mar-ollama.js';
++export * from './rag.js';
+diff --git a/src/rag.ts b/src/rag.ts
+new file mode 100644
+index 0000000..98c67a6
+--- /dev/null
++++ b/src/rag.ts
+@@ -0,0 +1,229 @@
++/**
++ * Interface RAG de MAR : brancher n'importe quel moteur de recherche (BM25, vectoriel, Qdrant, LlamaIndex...) sans que
++ * MAR n'en code aucun.
++ *
++ * Partage des rôles :
++ *  - le RAG décide QUOI remonter (c'est lui, le moteur de recherche) ;
++ *  - MAR garantit que ce qui remonte est bien du contenu qu'il a scellé, intact (preuve de Merkle du lot, chaîne de checkpoints),
++ *    et que le tout tient dans la fenêtre choisie (`windowSize`).
++ *
++ * Un passage remonté par le RAG est identifié par une RÉFÉRENCE : { checkpointHash, index } = « le message n° index du
++ * checkpoint X ». C'est ce que le RAG doit stocker à l'ingestion (par exemple dans la charge utile d'un point Qdrant). Au
++ * retour, MAR relit ce message dans son store, revérifie le lot contre la racine de Merkle du checkpoint, et compare le texte :
++ * un passage altéré, inventé ou sans référence est écarté (par défaut).
++ *
++ * Ce que MAR ne fait PAS : il ne dit pas au RAG où chercher et n'améliore pas la pertinence. Les empreintes ne servent pas
++ * à la recherche, elles servent à la vérification.
++ */
++import * as os from 'node:os';
++import { marVerifyChain, type MARCheckpoint } from './mar-core.js';
++import type { MARContentStore } from './content-store.js';
++
++export class MARRagError extends Error {
++  constructor(message: string) {
++    super(`[MAR-RAG] ${message}`);
++    this.name = 'MARRagError';
++  }
++}
++
++export type MARRagRole = 'user' | 'assistant';
++
++/** « Le message n° `index` du checkpoint `checkpointHash` ». */
++export interface MARRagRef {
++  checkpointHash: string;
++  index: number;
++}
++
++/**
++ * Un passage de contexte. « Token » est pris au sens large (comme dans l'API demandée) : c'est un passage de texte,
++ * pas un token de vocabulaire. Sans `ref`, il ne peut pas être vérifié.
++ */
++export interface ContextToken {
++  text: string;
++  role?: MARRagRole;
++  ref?: MARRagRef;
++}
++
++/** Accès en lecture au contenu scellé : un RAG peut s'en servir pour s'indexer (voir `sealedItems`). */
++export interface MARRagContext {
++  tabId: string;
++  store: MARContentStore;
++}
++
++/**
++ * Le contrat. Une seule méthode obligatoire. `maxTokens` est le budget (estimation octets / 4) que MAR laisse aux
++ * passages : le RAG doit s'y tenir, MAR coupe de toute façon ce qui dépasse.
++ */
++export interface MAR_RAG_Interface {
++  search(query: string, maxTokens: number, context?: MARRagContext): Promise<ContextToken[]>;
++}
++
++const tok = (s: string): number => Math.ceil(new TextEncoder().encode(s).length / 4);
++
++function parseSealed(raw: string): { role: MARRagRole; content: string } {
++  let v: unknown;
++  try { v = JSON.parse(raw); } catch { throw new MARRagError("message scellé illisible (ce n'est pas un message écrit par un adaptateur MAR)"); }
++  const r = v as { role?: unknown; content?: unknown };
++  if (typeof v !== 'object' || v === null || (r.role !== 'user' && r.role !== 'assistant') || typeof r.content !== 'string') {
++    throw new MARRagError('message scellé mal formé (rôle ou contenu invalide)');
++  }
++  return { role: r.role, content: r.content };
++}
++
++export interface MARSealedItem extends ContextToken {
++  role: MARRagRole;
++  ref: MARRagRef;
++}
++
++function chainOrThrow(store: MARContentStore, tabId: string): MARCheckpoint | undefined {
++  const head = store.headOf(tabId);
++  if (head && !marVerifyChain(head, store.lookup)) throw new MARRagError(`chaîne corrompue pour ${tabId}`);
++  return head;
++}
++
++function batchItems(store: MARContentStore, cp: MARCheckpoint): MARSealedItem[] {
++  const msgs = store.contentOf(cp.hash); // revérifie le lot contre la racine de Merkle ; lève s'il est altéré
++  if (!msgs) throw new MARRagError(`contenu scellé absent pour le checkpoint ${cp.hash}`);
++  return msgs.map((m, index) => {
++    const { role, content } = parseSealed(m);
++    return { text: content, role, ref: { checkpointHash: cp.hash, index } };
++  });
++}
++
++function parentOf(store: MARContentStore, cp: MARCheckpoint): MARCheckpoint | undefined {
++  const key = cp.parentHash ?? cp.parentSessionHash ?? null;
++  return key === null ? undefined : store.lookup(key);
++}
++
++/** Tout le contenu scellé d'un onglet, avec ses références, dans l'ordre. O(N) : pour indexer, pas à chaque tour. */
++export function sealedItems(store: MARContentStore, tabId: string): MARSealedItem[] {
++  const batches: MARSealedItem[][] = [];
++  for (let cp = chainOrThrow(store, tabId); cp; cp = parentOf(store, cp)) batches.push(batchItems(store, cp));
++  return batches.reverse().flat();
++}
++
++/** Les `count` derniers messages scellés, relus et vérifiés : ne lit que les derniers lots (pas tout l'historique). */
++export function recentSealed(store: MARContentStore, tabId: string, count: number): MARSealedItem[] {
++  const out: MARSealedItem[][] = [];
++  let n = 0;
++  for (let cp = chainOrThrow(store, tabId); cp && n < count; cp = parentOf(store, cp)) {
++    const items = batchItems(store, cp);
++    out.push(items);
++    n += items.length;
++  }
++  return out.reverse().flat().slice(-count);
++}
++
++export interface MARRagRejection {
++  token: ContextToken;
++  reason: string;
++}
++
++export interface MARRagVerification {
++  accepted: (ContextToken & { role: MARRagRole; verified: boolean })[];
++  rejected: MARRagRejection[];
++}
++
++/**
++ * Vérifie ce que le RAG a remonté. Avec référence : le lot est relu et revérifié, le texte doit être identique au
++ * message scellé. Sans référence : écarté, sauf `allowUnverified` (le passage est alors marqué `verified: false`).
++ */
++export function verifyContextTokens(store: MARContentStore, tokens: readonly ContextToken[], allowUnverified = false): MARRagVerification {
++  const accepted: MARRagVerification['accepted'] = [];
++  const rejected: MARRagRejection[] = [];
++  const batches = new Map<string, MARSealedItem[] | string>(); // lot vérifié, ou raison de l'échec
++  for (const t of tokens) {
++    if (typeof t?.text !== 'string' || t.text.length === 0) { rejected.push({ token: t, reason: 'passage vide ou mal formé' }); continue; }
++    if (t.ref === undefined) {
++      if (allowUnverified) accepted.push({ ...t, role: t.role ?? 'user', verified: false });
++      else rejected.push({ token: t, reason: 'sans référence : impossible à vérifier' });
++      continue;
++    }
++    const { checkpointHash, index } = t.ref;
++    if (typeof checkpointHash !== 'string' || !Number.isSafeInteger(index) || index < 0) { rejected.push({ token: t, reason: 'référence mal formée' }); continue; }
++    let batch = batches.get(checkpointHash);
++    if (batch === undefined) {
++      const cp = store.lookup(checkpointHash);
++      if (!cp) batch = 'checkpoint inconnu';
++      else {
++        try { batch = batchItems(store, cp); } catch (err) { batch = `lot altéré ou illisible (${(err as Error).message})`; }
++      }
++      batches.set(checkpointHash, batch);
++    }
++    if (typeof batch === 'string') { rejected.push({ token: t, reason: batch }); continue; }
++    const sealed = batch[index];
++    if (!sealed) { rejected.push({ token: t, reason: 'index hors du lot scellé' }); continue; }
++    if (sealed.text !== t.text) { rejected.push({ token: t, reason: 'texte différent du message scellé' }); continue; }
++    if (t.role !== undefined && t.role !== sealed.role) { rejected.push({ token: t, reason: 'rôle différent du message scellé' }); continue; }
++    accepted.push({ text: sealed.text, role: sealed.role, ref: sealed.ref, verified: true });
++  }
++  return { accepted, rejected };
++}
++
++/** Garde, dans l'ordre reçu, les passages qui tiennent dans le budget (estimation octets / 4). Un passage trop gros est sauté. */
++export function fitToBudget<T extends { text: string }>(items: readonly T[], maxTokens: number): T[] {
++  const out: T[] = [];
++  let used = 0;
++  for (const it of items) {
++    const t = tok(it.text);
++    if (used + t <= maxTokens) { out.push(it); used += t; }
++  }
++  return out;
++}
++
++// ---------------------------------------------------------------------------------------------
++// Curseur de tokens : taille de la fenêtre active et garde-fou matériel
++// ---------------------------------------------------------------------------------------------
++
++export const MAR_DEFAULT_WINDOW = 4000;
++/** HYPOTHÈSE, pas une mesure : Llama 3.1 8B en fp16 = 2 x 32 couches x 8 têtes KV x 128 x 2 octets. À adapter à votre modèle. */
++export const MAR_DEFAULT_KV_BYTES_PER_TOKEN = 2 * 32 * 8 * 128 * 2;
++export const MAR_MIN_WINDOW = 256;
++export const MAR_MAX_WINDOW = 10_000_000;
++
++export interface MARHardware {
++  totalRamBytes?: number;
++  freeRamBytes?: number;
++  /** Taille du modèle chargé, si vous la connaissez (elle réduit la mémoire disponible pour le KV cache). */
++  modelBytes?: number;
++  kvBytesPerToken?: number;
++}
++
++export interface MARWindowCheck {
++  ok: boolean;
++  windowSize: number;
++  /** KV cache estimé pour cette fenêtre, d'après `kvBytesPerToken`. */
++  kvBytes: number;
++  warnings: string[];
++}
++
++/** Refuse une valeur absurde (non entière, trop petite, trop grande). Ne juge pas le matériel : voir `checkWindowSize`. */
++export function assertWindowSize(windowSize: unknown): number {
++  if (typeof windowSize !== 'number' || !Number.isSafeInteger(windowSize) || windowSize < MAR_MIN_WINDOW || windowSize > MAR_MAX_WINDOW) {
++    throw new MARRagError(`windowSize doit être un entier entre ${MAR_MIN_WINDOW} et ${MAR_MAX_WINDOW} (reçu : ${String(windowSize)})`);
++  }
++  return windowSize;
++}
++
++const gib = (b: number) => `${(b / 2 ** 30).toFixed(1)} Go`;
++
++/**
++ * Compare le KV cache estimé de la fenêtre à la mémoire de la machine et renvoie des avertissements (jamais d'exception :
++ * l'estimation repose sur une hypothèse de taille de KV cache par token, c'est à l'utilisateur de décider).
++ */
++export function checkWindowSize(windowSize: number, hw: MARHardware = {}): MARWindowCheck {
++  assertWindowSize(windowSize);
++  const kvPer = hw.kvBytesPerToken ?? MAR_DEFAULT_KV_BYTES_PER_TOKEN;
++  const total = hw.totalRamBytes ?? os.totalmem();
++  const free = hw.freeRamBytes ?? os.freemem();
++  const available = Math.max(0, total - (hw.modelBytes ?? 0));
++  const kvBytes = windowSize * kvPer;
++  const assumption = hw.kvBytesPerToken === undefined ? ` (estimation : ${kvPer / 1024} Kio de KV cache par token, valeur d'un Llama 3.1 8B en fp16 ; passez kvBytesPerToken pour votre modèle)` : '';
++  const warnings: string[] = [];
++  if (kvBytes >= available) {
++    warnings.push(`Une fenêtre de ${windowSize} tokens demande environ ${gib(kvBytes)} de KV cache pour ${gib(available)} de mémoire disponible : elle va saturer la mémoire${assumption}.`);
++  } else if (kvBytes > available * 0.5 || kvBytes > free) {
++    warnings.push(`Une fenêtre de ${windowSize} tokens demande environ ${gib(kvBytes)} de KV cache (mémoire libre : ${gib(free)}, totale : ${gib(total)}) : risque de ralentissement ou d'échec${assumption}.`);
++  }
++  return { ok: warnings.length === 0, windowSize, kvBytes, warnings };
++}
+diff --git a/src/regulated.ts b/src/regulated.ts
+index 7f427dc..bb08191 100644
+--- a/src/regulated.ts
++++ b/src/regulated.ts
+@@ -38,9 +38,22 @@ export class MARRegulatedStorage {
+     this.anchor = options.anchor;
+   }
+ 
+-  /** Sauvegarde, relit et réaudite le fichier écrit, puis ancre son empreinte. Les appels sont sérialisés. */
++  /**
++   * Sauvegarde, relit et réaudite le fichier écrit, puis ancre son empreinte. Les appels sont sérialisés.
++   * L'état est figé à l'APPEL, avant la mise en file : une modification de `state` pendant l'attente d'une
++   * sauvegarde précédente n'atteint pas le fichier. La copie suit la même règle que MARStorage (JSON) : ce qui est
++   * écrit est exactement ce qui était dans `state` à cet instant, et un état non sérialisable est refusé tout de suite.
++   */
+   public save(state: MARSnapshotState): Promise<MARRegulatedSaveResult> {
+-    const run = this.queue.then(() => this.doSave(state));
++    let snapshot: MARSnapshotState;
++    try {
++      snapshot = JSON.parse(
++        JSON.stringify({ headHash: state.headHash, checkpoints: state.checkpoints, pointers: state.pointers, patches: state.patches })
++      );
++    } catch (err) {
++      return Promise.reject(err);
++    }
++    const run = this.queue.then(() => this.doSave(snapshot));
+     this.queue = run.catch(() => undefined);
+     return run;
+   }
+diff --git a/tests/anchor-regulated.test.ts b/tests/anchor-regulated.test.ts
+index 0cb96bd..2b2ba30 100644
+--- a/tests/anchor-regulated.test.ts
++++ b/tests/anchor-regulated.test.ts
+@@ -62,3 +62,52 @@ test('mode régulé : sauvegarde, ancrage, rechargement ; mauvaise clé et alté
+   assert.equal(await reg.verifyAnchored(res.receipt), false);
+   await fs.rm(dir, { recursive: true });
+ });
++
++test('mode régulé : l\'état est figé à l\'appel de save(), pas à la fin de la file', async () => {
++  const dir = await tmp();
++  const file = path.join(dir, 's.json');
++  let release!: () => void;
++  const gate = new Promise<void>((r) => { release = r; });
++  let calls = 0;
++  // ancre lente : la première sauvegarde reste en cours tant que `release` n'est pas appelé
++  const slow = {
++    provider: 'lent',
++    async anchor(hash: string) {
++      if (calls++ === 0) await gate;
++      return { hash, anchoredAt: new Date().toISOString(), provider: 'lent', proof: hash };
++    },
++    async verify() { return true; }
++  };
++  const reg = new MARRegulatedStorage(file, { hmacKey: KEY, anchor: slow });
++  const { store: first } = buildStore(3);
++  const { store: second } = buildStore(5);
++
++  const p1 = reg.save(first.exportState()); // bloquée dans l'ancre
++  const state = second.exportState(); // en file derrière p1
++  const expected = JSON.parse(JSON.stringify(state)) as typeof state;
++  const p2 = reg.save(state);
++
++  // l'appelant modifie son objet pendant l'attente
++  for (const h of Object.keys(state.patches)) state.patches[h][0] = 'MODIFIÉ APRÈS save()';
++  (state as { pointers: Record<string, string> }).pointers = {};
++  (state as { headHash: string | null }).headHash = 'f'.repeat(64);
++
++  release();
++  await p1;
++  await p2;
++  const loaded = await reg.load();
++  assert.deepEqual(loaded?.patches, expected.patches);
++  assert.deepEqual(loaded?.pointers, expected.pointers);
++  assert.equal(loaded?.headHash, expected.headHash);
++  await fs.rm(dir, { recursive: true });
++});
++
++test('mode régulé : un état non sérialisable est refusé immédiatement', async () => {
++  const dir = await tmp();
++  const reg = new MARRegulatedStorage(path.join(dir, 's.json'), { hmacKey: KEY });
++  const { store } = buildStore(2);
++  const bad = store.exportState() as unknown as { patches: Record<string, unknown> };
++  bad.patches.cycle = bad; // référence circulaire
++  await assert.rejects(reg.save(bad as never));
++  await fs.rm(dir, { recursive: true });
++});
+diff --git a/tests/app.test.ts b/tests/app.test.ts
+new file mode 100644
+index 0000000..d49fbd9
+--- /dev/null
++++ b/tests/app.test.ts
+@@ -0,0 +1,212 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import * as http from 'node:http';
++import * as fs from 'node:fs/promises';
++import * as os from 'node:os';
++import * as path from 'node:path';
++import * as crypto from 'node:crypto';
++import type { AddressInfo } from 'node:net';
++import { createApp } from '../app/server.js';
++
++const H = { 'x-mar-app': '1' };
++const listen = (s: http.Server) => new Promise<string>((r) => s.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${(s.address() as AddressInfo).port}`)));
++
++/** Faux Ollama : /api/chat compte les messages ; blobs et création enregistrés. */
++function fakeOllama() {
++  const seen: { chat: { role: string; content: string }[][]; blobs: Map<string, number>; created: unknown[] } = { chat: [], blobs: new Map(), created: [] };
++  const server = http.createServer((req, res) => {
++    const chunks: Buffer[] = [];
++    req.on('data', (c) => chunks.push(c));
++    req.on('end', () => {
++      const body = Buffer.concat(chunks);
++      const json = (o: unknown, code = 200) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
++      if (req.url === '/api/tags') return json({ models: [{ name: 'fake:latest', size: 1 }] });
++      if (req.url === '/api/chat') {
++        const msgs = JSON.parse(body.toString()).messages;
++        seen.chat.push(msgs);
++        return json({ message: { role: 'assistant', content: `reçu ${msgs.length}` }, prompt_eval_count: msgs.length * 5, eval_count: 3 });
++      }
++      const blob = /^\/api\/blobs\/(sha256:[0-9a-f]{64})$/.exec(req.url ?? '');
++      if (blob && req.method === 'HEAD') { res.writeHead(seen.blobs.has(blob[1]) ? 200 : 404); return void res.end(); }
++      if (blob && req.method === 'POST') { seen.blobs.set(blob[1], body.length); res.writeHead(201); return void res.end(); }
++      if (req.url === '/api/create') { seen.created.push(JSON.parse(body.toString())); return json({ status: 'success' }); }
++      json({ error: 'inconnu' }, 404);
++    });
++  });
++  return { server, seen };
++}
++
++async function boot(dataDir: string, ollamaUrl: string) {
++  const app = await createApp({ dataDir, ollamaUrl, windowSize: 4000, maxModelBytes: 1 << 20 });
++  return { app, url: await listen(app) };
++}
++const post = (url: string, body: unknown, headers: Record<string, string> = H) =>
++  fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
++
++test('app : conversation scellée, persistée, reprise après redémarrage et revérifiée', async () => {
++  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-'));
++  const fo = fakeOllama(); const ollama = await listen(fo.server);
++  let { app, url } = await boot(dir, ollama);
++  try {
++    assert.equal((await (await fetch(`${url}/api/status`)).json() as { ollama: boolean }).ollama, true);
++    const t1 = await (await post(`${url}/api/chat`, { session: 'a1', model: 'fake', message: 'Mon code est 4242' })).json() as { depth: number; saved: boolean; text: string };
++    assert.equal(t1.depth, 0); assert.equal(t1.saved, true); assert.equal(t1.text, 'reçu 1');
++    app.close();
++    ({ app, url } = await boot(dir, ollama)); // redémarrage : même dossier de données
++    const h = await (await fetch(`${url}/api/sessions/a1`)).json() as { verified: boolean; messages: { role: string; content: string }[] };
++    assert.equal(h.verified, true);
++    assert.deepEqual(h.messages.map((m) => m.role), ['user', 'assistant']);
++    await post(`${url}/api/chat`, { session: 'a1', model: 'fake', message: 'Quel est mon code ?' });
++    const sent = fo.seen.chat[fo.seen.chat.length - 1];
++    assert.ok(sent.some((m) => m.content === 'Mon code est 4242'), 'le modèle reçoit la mémoire relue depuis la chaîne');
++    const list = await (await fetch(`${url}/api/sessions`)).json() as { sessions: { id: string; title: string; depth: number }[] };
++    assert.deepEqual(list.sessions.map((s) => [s.id, s.title, s.depth]), [['a1', 'Mon code est 4242', 1]]);
++  } finally { app.close(); fo.server.close(); await fs.rm(dir, { recursive: true }); }
++});
++
++test('app : fichier de sessions altéré => démarrage refusé, jamais d\'état douteux', async () => {
++  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-'));
++  const fo = fakeOllama(); const ollama = await listen(fo.server);
++  const { app, url } = await boot(dir, ollama);
++  await post(`${url}/api/chat`, { session: 'a1', model: 'fake', message: 'secret' });
++  app.close();
++  const f = path.join(dir, 'sessions.json');
++  await fs.writeFile(f, (await fs.readFile(f, 'utf8')).replace('secret', 'SECRET'));
++  await fs.rm(f + '.bak', { force: true });
++  try { await assert.rejects(createApp({ dataDir: dir, ollamaUrl: ollama, windowSize: 4000, maxModelBytes: 1 << 20 })); }
++  finally { fo.server.close(); await fs.rm(dir, { recursive: true }); }
++});
++
++test('app : un moteur en échec ne scelle rien', async () => {
++  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-'));
++  const { app, url } = await boot(dir, 'http://127.0.0.1:1'); // personne n'écoute
++  try {
++    const r = await post(`${url}/api/chat`, { session: 'a1', model: 'fake', message: 'bonjour' });
++    assert.equal(r.status, 502);
++    assert.deepEqual(((await (await fetch(`${url}/api/sessions`)).json()) as { sessions: unknown[] }).sessions, []);
++  } finally { app.close(); await fs.rm(dir, { recursive: true }); }
++});
++
++test('app : protections locales (Host, en-tête, origine, identifiants, taille)', async () => {
++  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-'));
++  const { app, url } = await boot(dir, 'http://127.0.0.1:1');
++  try {
++    const port = new URL(url).port;
++    const raw = (hostHeader: string) => new Promise<number>((resolve, reject) => {
++      const rq = http.request({ host: '127.0.0.1', port, path: '/api/sessions', headers: { host: hostHeader } }, (rs) => { rs.resume(); resolve(rs.statusCode ?? 0); });
++      rq.on('error', reject); rq.end();
++    });
++    assert.equal(await raw('evil.example.com'), 403); // DNS rebinding
++    assert.equal(await raw(`localhost:${port}`), 200);
++    assert.equal((await post(`${url}/api/chat`, { session: 'a', model: 'm', message: 'x' }, {})).status, 403); // sans x-mar-app
++    assert.equal((await post(`${url}/api/chat`, { session: 'a', model: 'm', message: 'x' }, { ...H, origin: 'http://evil.example.com' })).status, 403);
++    assert.equal((await post(`${url}/api/chat`, { session: '../etc', model: 'm', message: 'x' })).status, 400);
++    assert.equal((await fetch(`${url}/api/sessions/..%2f..%2fpasswd`)).status, 400);
++    assert.equal((await post(`${url}/api/chat`, { session: 'a', model: 'm', message: 'x'.repeat(100_001) })).status, 400);
++  } finally { app.close(); await fs.rm(dir, { recursive: true }); }
++});
++
++test('app : téléversement GGUF vérifié, puis enregistrement dans Ollama', async () => {
++  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-'));
++  const fo = fakeOllama(); const ollama = await listen(fo.server);
++  const { app, url } = await boot(dir, ollama);
++  try {
++    const gguf = Buffer.concat([Buffer.from('GGUF'), crypto.randomBytes(5000)]);
++    const sha = crypto.createHash('sha256').update(gguf).digest('hex');
++    const up = (name: string, body: Buffer, q = '') => fetch(`${url}/api/models/upload?name=${name}${q}`, { method: 'POST', headers: H, body: new Uint8Array(body) });
++
++    assert.equal((await up('../evil.gguf', gguf)).status, 400);
++    assert.equal((await up('notes.txt', gguf)).status, 400);
++    assert.equal((await up('fake.gguf', Buffer.from('pas un gguf du tout'))).status, 400);
++    assert.equal((await up('m.gguf', gguf, `&sha256=${'0'.repeat(64)}`)).status, 422);
++    assert.equal((await fs.readdir(path.join(dir, 'models'))).filter((f) => f.endsWith('.part')).length, 0, 'aucun fichier partiel');
++    assert.equal((await up('big.gguf', Buffer.concat([Buffer.from('GGUF'), Buffer.alloc((1 << 20) + 10)]))).status, 413);
++
++    const ok = await up('tiny.gguf', gguf, `&sha256=${sha}`);
++    assert.equal(ok.status, 201);
++    assert.equal(((await ok.json()) as { sha256: string }).sha256, sha);
++    assert.equal((await up('tiny.gguf', gguf)).status, 409);
++
++    assert.equal((await post(`${url}/api/models/register`, { file: 'absent.gguf' })).status, 404);
++    const reg = await post(`${url}/api/models/register`, { file: 'tiny.gguf' });
++    assert.equal(reg.status, 200);
++    assert.equal(fo.seen.blobs.get(`sha256:${sha}`), gguf.length);
++    assert.deepEqual(fo.seen.created, [{ model: 'tiny', files: { 'tiny.gguf': `sha256:${sha}` }, stream: false }]);
++
++    // le fichier change sur le disque : l'enregistrement est refusé
++    await fs.appendFile(path.join(dir, 'models', 'tiny.gguf'), 'x');
++    assert.equal((await post(`${url}/api/models/register`, { file: 'tiny.gguf', name: 'tiny2' })).status, 409);
++    const list = await (await fetch(`${url}/api/models`)).json() as { uploaded: { file: string }[]; engine: { name: string }[] };
++    assert.deepEqual(list.uploaded.map((u) => u.file), ['tiny.gguf']);
++    assert.deepEqual(list.engine.map((e) => e.name), ['fake:latest']);
++  } finally { app.close(); fo.server.close(); await fs.rm(dir, { recursive: true }); }
++});
++
++test('app : export .mar, vérification verte, puis rouge à la moindre altération', async () => {
++  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-'));
++  const fo = fakeOllama(); const ollama = await listen(fo.server);
++  const { app, url } = await boot(dir, ollama);
++  try {
++    await post(`${url}/api/chat`, { session: 'e1', model: 'fake', message: 'Mon code est 4242' });
++    await post(`${url}/api/chat`, { session: 'e1', model: 'fake', message: 'Merci' });
++    assert.equal((await fetch(`${url}/api/sessions/nope/export`)).status, 404);
++
++    const exp = await fetch(`${url}/api/sessions/e1/export`);
++    assert.match(exp.headers.get('content-disposition') ?? '', /e1\.mar"/);
++    const file = Buffer.from(await exp.arrayBuffer());
++    const proof = await (await fetch(`${url}/api/sessions/e1/proof`)).json() as { head: { hash: string; depth: number }; messages: number };
++    assert.equal(proof.messages, 4); assert.equal(proof.head.depth, 1);
++    const verify = async (body: Buffer | string, q = '') => (await (await fetch(`${url}/api/verify${q}`, { method: 'POST', headers: H, body: new Uint8Array(Buffer.from(body)) })).json()) as { ok: boolean; error?: string; messages?: number; head?: string };
++
++    const green = await verify(file);
++    assert.equal(green.ok, true); assert.equal(green.messages, 4); assert.equal(green.head, proof.head.hash);
++    assert.equal((await verify(file, `?head=${proof.head.hash}`)).ok, true);
++    // cohérent en interne mais pas la tête attendue : refusé et dit pourquoi
++    const wrongHead = await verify(file, `?head=${'0'.repeat(64)}`);
++    assert.equal(wrongHead.ok, false); assert.match(wrongHead.error ?? '', /réécrit/);
++
++    // 1 octet d'un message modifié => rouge
++    const text = file.toString('utf8');
++    assert.ok(text.includes('Mon code est 4242'));
++    assert.equal((await verify(text.replace('Mon code est 4242', 'Mon code est 4243'))).ok, false);
++    // 1 caractère d'un hash de checkpoint modifié => rouge
++    const doc = JSON.parse(text);
++    const first = Object.keys(doc.state.checkpoints)[0];
++    const flipped = JSON.stringify(doc).split(first).join(first.slice(0, -1) + (first.endsWith('0') ? '1' : '0'));
++    assert.equal((await verify(flipped)).ok, false);
++    // tête annoncée modifiée => rouge
++    doc.head.depth = 7;
++    assert.equal((await verify(JSON.stringify(doc))).ok, false);
++    // pas un .mar
++    assert.equal((await verify('{"a":1}')).ok, false);
++    assert.equal((await verify('pas du json')).ok, false);
++    assert.equal((await fetch(`${url}/api/verify`, { method: 'POST', body: 'x' })).status, 403); // sans en-tête
++  } finally { app.close(); fo.server.close(); await fs.rm(dir, { recursive: true }); }
++});
++
++test('app : curseur de fenêtre (validation, avertissement, transmission) et RAG branché', async () => {
++  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-'));
++  const fo = fakeOllama(); const ollama = await listen(fo.server);
++  const { ExampleKeywordRag } = await import('../plugins/example-rag.js');
++  const app = await createApp({ dataDir: dir, ollamaUrl: ollama, windowSize: 4000, maxModelBytes: 1 << 20, rag: new ExampleKeywordRag() });
++  const url = await listen(app);
++  try {
++    const st = await (await fetch(`${url}/api/status`)).json() as { windowSize: number; rag: boolean };
++    assert.equal(st.windowSize, 4000); assert.equal(st.rag, true);
++    assert.equal((await fetch(`${url}/api/window-check?size=50`)).status, 400);
++    const chk = await (await fetch(`${url}/api/window-check?size=100000000`)).json().catch(() => null);
++    assert.equal(chk.error !== undefined, true); // au-delà du maximum
++    const ok = await (await fetch(`${url}/api/window-check?size=4000`)).json() as { windowSize: number; warnings: string[] };
++    assert.equal(ok.windowSize, 4000);
++
++    assert.equal((await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'x', windowSize: 3 })).status, 400);
++    await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'Mon code de coffre est 4242' });
++    await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'cuisine' });
++    await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'pâtes' });
++    const t = await (await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'rappelle mon code de coffre', windowSize: 8000 })).json() as { windowSize: number; rag?: { verified: number; rejected: unknown[] }; warnings: string[] };
++    assert.equal(t.windowSize, 8000);
++    assert.ok((t.rag?.verified ?? 0) >= 1); assert.equal(t.rag?.rejected.length, 0);
++    const sent = fo.seen.chat[fo.seen.chat.length - 1];
++    assert.ok(sent.some((m) => m.content === 'Mon code de coffre est 4242'));
++  } finally { app.close(); fo.server.close(); await fs.rm(dir, { recursive: true }); }
++});
+diff --git a/tests/rag.test.ts b/tests/rag.test.ts
+new file mode 100644
+index 0000000..10b5041
+--- /dev/null
++++ b/tests/rag.test.ts
+@@ -0,0 +1,127 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { MAROllama, MAROllamaError, MARContentStore, checkWindowSize, assertWindowSize, verifyContextTokens, sealedItems, recentSealed, MARRagError, type ContextToken, type MAR_RAG_Interface } from '../src/index.js';
++import { ExampleKeywordRag } from '../plugins/example-rag.js';
++
++type Msg = { role: string; content: string };
++function fakeFetch(sent: { messages: Msg[]; options: Record<string, unknown> }[]): typeof fetch {
++  return (async (_u: unknown, init: RequestInit) => {
++    const body = JSON.parse(String(init.body));
++    sent.push({ messages: body.messages, options: body.options });
++    return new Response(JSON.stringify({ message: { role: 'assistant', content: `réponse ${sent.length}` }, prompt_eval_count: 1, eval_count: 1 }), { status: 200 });
++  }) as typeof fetch;
++}
++const GiB = 2 ** 30;
++
++async function seeded(extra: Partial<ConstructorParameters<typeof MAROllama>[0]> = {}) {
++  const sent: { messages: Msg[]; options: Record<string, unknown> }[] = [];
++  const store = new MARContentStore();
++  const base = new MAROllama({ model: 'm', store, fetch: fakeFetch(sent) });
++  await base.chat('t', 'Mon code de coffre est 4242');
++  await base.chat('t', 'Parlons de cuisine italienne');
++  await base.chat('t', 'Et des pâtes fraîches');
++  await base.chat('t', 'Quel temps fait-il ?');
++  sent.length = 0;
++  return { store, sent, make: (o: Partial<ConstructorParameters<typeof MAROllama>[0]> = {}) => new MAROllama({ model: 'm', store, fetch: fakeFetch(sent), ...extra, ...o }) };
++}
++
++test('RAG : un vieux passage hors des derniers messages remonte, vérifié, et la fenêtre est respectée', async () => {
++  const { sent, make } = await seeded();
++  const turn = await make({ rag: new ExampleKeywordRag(), recentMessages: 2, windowSize: 4000, onWarning: () => {} }).chat('t', 'rappelle mon code de coffre');
++  const ctx = sent[0].messages.map((m) => m.content);
++  assert.ok(ctx.includes('Mon code de coffre est 4242'), 'le passage pertinent, très ancien, est envoyé');
++  assert.equal(turn.rag?.rejected.length, 0);
++  assert.ok((turn.rag?.verified ?? 0) >= 1);
++  assert.equal(ctx[ctx.length - 1], 'rappelle mon code de coffre');
++});
++
++test('RAG : un passage altéré, inventé ou sans référence est écarté ; sans référence accepté seulement sur demande', async () => {
++  const { store, sent, make } = await seeded();
++  const real = sealedItems(store, 't')[0];
++  const bad: MAR_RAG_Interface = {
++    async search() {
++      return [
++        { text: 'Mon code de coffre est 9999', role: 'user', ref: real.ref },            // texte différent du scellé
++        { text: 'passage inventé', role: 'user', ref: { checkpointHash: 'f'.repeat(64), index: 0 } }, // checkpoint inconnu
++        { text: 'passage hors lot', role: 'user', ref: { ...real.ref, index: 99 } },
++        { text: 'sans preuve' },                                                         // pas de référence
++        { text: real.text, role: 'user', ref: real.ref }                                  // le bon
++      ];
++    }
++  };
++  const t1 = await make({ rag: bad, onWarning: () => {} }).chat('t', 'question');
++  assert.equal(t1.rag?.returned, 5);
++  assert.equal(t1.rag?.rejected.length, 4);
++  const ctx1 = sent[sent.length - 1].messages.map((m) => m.content);
++  for (const forbidden of ['Mon code de coffre est 9999', 'passage inventé', 'passage hors lot', 'sans preuve']) assert.ok(!ctx1.includes(forbidden), forbidden);
++  assert.ok(ctx1.includes(real.text));
++
++  const t2 = await make({ rag: bad, allowUnverifiedRag: true, onWarning: () => {} }).chat('t', 'autre question');
++  assert.equal(t2.rag?.unverified, 1);
++  assert.ok(sent[sent.length - 1].messages.some((m) => m.content === 'sans preuve'));
++});
++
++test('RAG : le contenu scellé altéré dans le store est détecté (lot rejeté)', async () => {
++  const { store } = await seeded();
++  const real = sealedItems(store, 't')[0];
++  const tampered = store as unknown as { sealed: Map<string, string[]> };
++  tampered.sealed.set(real.ref.checkpointHash, [JSON.stringify({ role: 'user', content: 'Mon code de coffre est 0000' }), 'x']);
++  const res = verifyContextTokens(store, [{ text: 'Mon code de coffre est 0000', role: 'user', ref: real.ref }]);
++  assert.equal(res.accepted.length, 0);
++  assert.match(res.rejected[0].reason, /altéré/);
++});
++
++test('RAG : budget respecté, doublons avec les derniers messages évités, RAG défaillant ne scelle rien', async () => {
++  const { store, sent, make } = await seeded();
++  const all = sealedItems(store, 't');
++  const greedy: MAR_RAG_Interface = { async search() { return all.map((i) => ({ text: i.text, role: i.role, ref: i.ref })); } };
++  const turn = await make({ rag: greedy, windowSize: 256, recentMessages: 2, onWarning: () => {} }).chat('t', 'q');
++  const sentTokens = sent[0].messages.reduce((n, m) => n + Math.ceil(Buffer.byteLength(m.content) / 4), 0);
++  assert.ok(sentTokens <= 256, `fenêtre 256 dépassée : ${sentTokens}`);
++  const lastTwo = recentSealed(store, 't', 2).map((i) => i.text);
++  const occurrences = sent[0].messages.filter((m) => m.content === lastTwo[0]).length;
++  assert.equal(occurrences, 1, 'un dernier message déjà gardé n\'est pas renvoyé une seconde fois par le RAG');
++  assert.ok(turn.rag!.budgetTokens < 256);
++
++  const before = store.headOf('t')!.hash;
++  const boom: MAR_RAG_Interface = { async search() { throw new Error('index indisponible'); } };
++  await assert.rejects(make({ rag: boom, onWarning: () => {} }).chat('t', 'q2'), MAROllamaError);
++  assert.equal(store.headOf('t')!.hash, before, 'rien n\'est scellé si le RAG échoue');
++});
++
++test('RAG : sans RAG branché, le comportement par défaut (derniers messages) est inchangé', async () => {
++  const { sent, make } = await seeded();
++  const t = await make({ windowSize: 4000, onWarning: () => {} }).chat('t', 'suite');
++  assert.equal(t.rag, undefined);
++  assert.equal(sent[0].messages.length, 9); // 8 messages d'historique + la question
++  assert.equal(t.totalMessages, 8);
++});
++
++test('curseur : windowSize validé, num_ctx transmis, avertissement de saturation mémoire', async () => {
++  assert.throws(() => assertWindowSize(100), MARRagError);
++  assert.throws(() => assertWindowSize(4000.5), MARRagError);
++  assert.throws(() => assertWindowSize('4000'), MARRagError);
++  assert.doesNotThrow(() => assertWindowSize(4000));
++
++  // cas de la consigne : 100 000 tokens sur 8 Go
++  const big = checkWindowSize(100_000, { totalRamBytes: 8 * GiB, freeRamBytes: 4 * GiB });
++  assert.equal(big.ok, false); assert.match(big.warnings[0], /saturer/); assert.match(big.warnings[0], /estimation/);
++  assert.equal(checkWindowSize(4000, { totalRamBytes: 8 * GiB, freeRamBytes: 6 * GiB }).ok, true);
++  assert.equal(checkWindowSize(100_000, { totalRamBytes: 64 * GiB, freeRamBytes: 60 * GiB, kvBytesPerToken: 1024 }).ok, true); // KV cache connu : pas d'alerte
++  assert.match(checkWindowSize(30_000, { totalRamBytes: 8 * GiB, freeRamBytes: 2 * GiB }).warnings[0], /risque/);
++
++  const warned: string[] = [];
++  const sent: { messages: Msg[]; options: Record<string, unknown> }[] = [];
++  const a = new MAROllama({ model: 'm', windowSize: 100_000, hardware: { totalRamBytes: 8 * GiB, freeRamBytes: 4 * GiB }, onWarning: (m) => warned.push(m), fetch: fakeFetch(sent) });
++  assert.equal(warned.length, 1);
++  await a.chat('t', 'bonjour');
++  assert.equal(sent[0].options.num_ctx, 101_024); // fenêtre + marge de réponse : sinon Ollama tronquerait en silence
++  // num_ctx fixé par l'utilisateur : respecté ; sans windowSize explicite : aucune option ajoutée (comportement historique)
++  const b = new MAROllama({ model: 'm', windowSize: 4000, ollamaOptions: { num_ctx: 8192 }, onWarning: () => {}, fetch: fakeFetch(sent) });
++  await b.chat('t', 'x'); assert.equal(sent[1].options.num_ctx, 8192);
++  const c = new MAROllama({ model: 'm', fetch: fakeFetch(sent) });
++  await c.chat('t', 'x'); assert.deepEqual(sent[2].options, {});
++  assert.equal(c.windowSize, 4000); // défaut
++  assert.throws(() => new MAROllama({ model: 'm', windowSize: 100 }), MAROllamaError);
++  assert.throws(() => new MAROllama({ model: 'm', windowSize: 4000, budgetTokens: 2000 }), MAROllamaError);
++});
+diff --git a/tsconfig.json b/tsconfig.json
+index ac2e1c2..b95b179 100644
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -16,6 +16,8 @@
+     "src",
+     "tests",
+     "examples",
+-    "bench"
++    "bench",
++    "app",
++    "plugins"
+   ]
+ }
