@@ -1,11 +1,7 @@
 {
   "name": "mar-protocol",
   "version": "2.0.1",
-<<<<<<< HEAD
-  "description": "MAR (Memory Absolute Recall) : mémoire vérifiable pour les IA, par checkpoints chaînés, arbres de Merkle et content store.",
-=======
   "description": "MAR (Memory Absolute Recall) : couche mémoire vérifiable pour l'IA locale : store disque, ingestion, RAG SQLite, proxy compatible OpenAI, fichier .mar portable.",
->>>>>>> origin/v2-final
   "license": "AGPL-3.0-only OR LicenseRef-SCEAU-Commercial",
   "repository": {
     "type": "git",
@@ -41,7 +37,7 @@
     "README.fr.md"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22.5.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
