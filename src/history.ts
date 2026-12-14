@@ -1,10 +1,10 @@
 /**
  * Lecture vérifiée de l'historique : « prouve-moi l'état à l'étape N », différences entre checkpoints,
  * et export d'un dossier de preuve autonome (sans le contenu des messages).
- * Module additif construit sur l'API publique de MARContentStore : rien n'est modifié dans le noyau.
+ * Module additif construit sur l'API publique de MARStore : rien n'est modifié dans le noyau.
  */
 import { marHash, marVerifyChain, marVerifyCheckpoint, marVerifyLink, type MARCheckpoint } from './mar-core.js';
-import { MARContentStore } from './content-store.js';
+import type { MARStore } from './store.js';
 import { marMerkleProof, type MARMerkleProof } from './proof.js';
 import { marVerifyCheckpointSignature, type MARSignature } from './signature.js';
 import type { MARAnchorReceipt } from './anchor.js';
@@ -27,7 +27,7 @@ export interface MARVerifiedState {
 }
 
 /** Chaîne genèse -> tête de l'onglet, vérifiée. */
-function verifiedChain(store: MARContentStore, tabId: string): MARCheckpoint[] {
+function verifiedChain(store: MARStore, tabId: string): MARCheckpoint[] {
   const head = store.headOf(tabId);
   if (!head) throw new MARHistoryError(`onglet inconnu ou vide : ${tabId}`);
   if (!marVerifyChain(head, store.lookup)) throw new MARHistoryError(`chaîne corrompue pour ${tabId}`);
@@ -50,7 +50,7 @@ function indexOfSelector(chain: readonly MARCheckpoint[], tabId: string, sel: MA
 }
 
 /** L'état exact à un checkpoint donné, après vérification de la chaîne et de chaque lot de messages. */
-export function marStateAt(store: MARContentStore, tabId: string, selector: MARSelector): MARVerifiedState {
+export function marStateAt(store: MARStore, tabId: string, selector: MARSelector): MARVerifiedState {
   const chain = verifiedChain(store, tabId);
   const idx = indexOfSelector(chain, tabId, selector);
   const messages: string[] = [];
@@ -64,7 +64,7 @@ export function marStateAt(store: MARContentStore, tabId: string, selector: MARS
 
 /** Messages scellés entre deux checkpoints (`from` exclu, `to` inclus). `from` doit précéder `to`. */
 export function marDiffCheckpoints(
-  store: MARContentStore,
+  store: MARStore,
   tabId: string,
   from: MARSelector,
   to: MARSelector
@@ -87,7 +87,7 @@ export function marDiffCheckpoints(
  * `messageIndex` est l'indice dans le lot scellé par `selector`.
  */
 export function marProveMessageAt(
-  store: MARContentStore,
+  store: MARStore,
   tabId: string,
   selector: MARSelector,
   messageIndex: number
@@ -133,7 +133,7 @@ function bundleHashOf(b: Omit<MARProofBundle, 'bundleHash'>): string {
 }
 
 export function marBuildProofBundle(
-  store: MARContentStore,
+  store: MARStore,
   tabId: string,
   extras: { signature?: MARSignature; anchor?: MARAnchorReceipt } = {}
 ): MARProofBundle {

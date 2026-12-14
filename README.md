@@ -1,14 +1,115 @@
 MAR — Memory Absolute Recall
 [![npm version](https://badge.fury.io/js/mar-protocol.svg)](https://www.npmjs.com/package/mar-protocol)
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.3)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 Verifiable, auditable, and sovereign memory for AI systems.
-"Update: MAR is now officially live on npm! You can test the verifiable memory locally with npm install mar-protocol. 84 tests passing. Includes Ollama adapter."
+"Update: MAR is now officially live on npm! You can test the verifiable memory locally with npm install mar-protocol. v2.0 adds a disk store, document ingestion, an OpenAI-compatible proxy and a portable `.mar` file."
 
 The Idea: From AI Amnesia to Auditable Memory
 
 Large Language Models do not remember what they said. They re-read what you feed them at every turn, and what you feed them is unverified. This creates a massive cognitive burden: you have to repeat your context, re-explain your projects, and hope the AI doesn't hallucinate its own past.
 
 "We tried to build AI like a computer: load everything into RAM (the context window). That's why it fails. The human brain doesn't work that way. We use a small working memory, and a massive long-term memory. We use attention to fetch only what is relevant. MAR applies this cognitive architecture to LLMs: a small native window (working memory), a verifiable Content Store (long-term memory), and a selection layer (attention). We didn't invent something new. We just remembered how the brain works.The best way for man to progress is to draw inspiration from the wonders of nature."
+
+
+(Français : [README.fr.md](README.fr.md))
+
+## What is MAR?
+
+Language models do not remember. They re-read whatever the application sends them at every turn, and nothing proves that this text is what was really said. MAR keeps the memory *outside* the model, seals it, and checks it before the model sees it.
+
+It is used at three levels, with the same memory underneath:
+
+| You are... | You use... | |
+| :--- | :--- | :--- |
+| a non-developer | the local app (`npm run app`) | chat with a local model, **Memory** tab (export/import a `.mar` file), **Proxy** tab |
+| a developer | the `mar` command and the TypeScript SDK | `mar chat`, `mar ingest`, `mar export`, `mar import`, `mar verify` |
+| a company | the OpenAI-compatible proxy | any application that speaks the OpenAI chat API gets a bounded, verified memory without being modified |
+
+```bash
+npm install mar-protocol           # SDK + the `mar` command
+npx mar --help
+```
+
+## How does it work?
+
+Three separate roles. Mixing them up is the most common misunderstanding.
+
+* **The RAG is the librarian (a convenience).** It decides *which* passages look relevant to the question. MAR ships a zero-configuration one (SQLite FTS5, full-text/BM25 ranking, lexical: it finds words, not synonyms) and accepts any other through the `MAR_RAG_Interface`. MAR's hashes do not guide the search.
+* **MAR is the notary (cryptographic).** Every message is sealed in a checkpoint chained by SHA-256 and a Merkle tree. Whatever the librarian returns, MAR re-reads the sealed original, checks it against its proof, and rejects a passage that does not match, belongs to another session, or has no reference. The unit of verification is the **whole message**, never a fragment.
+* **The cursor is the budget.** `windowSize` (default 4,000 tokens, 256 to 10,000,000) is how much text is sent to the model each turn. It is a cost, latency and memory dial, and the app warns when it is likely to saturate your RAM.
+
+```
+ question ─▶ RAG (selects) ─▶ MAR (re-reads, verifies, bounds to windowSize) ─▶ model ─▶ answer ─▶ MAR seals it
+```
+
+## Why bound the window?
+
+A bounded window is a budget, not a handicap. Sending less text costs less prefill, needs a smaller KV cache and answers faster; that part is arithmetic (see the benchmarks below, measured on a Celeron N4020).
+
+There is also a quality argument, to be taken with care. Studies of long contexts (for example Liu et al., 2023, *Lost in the Middle*) show that models can use information placed in the middle of a very long prompt less reliably than information at its edges, and long prompts also contain more irrelevant text competing for the model's attention. The effect depends on the model and the task, and recent models suffer less. So the claim MAR makes is modest: **if the selection is good, a short prompt made of the right messages is often as useful as a huge one made of everything, for much less compute.** A whole turn (question + prefill + decode) very often fits in 4,000 to 32,000 tokens. Tasks that genuinely need everything at once (summarising a 300-page book in one pass) need a larger window: move the cursor, and measure on your own workload.
+
+MAR does not make a model smarter. It makes what the model reads smaller, checkable, and cheaper.
+
+## User flow
+
+1. **Ingestion**: `mar ingest contract.pdf` (txt, md, simple text PDF) cuts the file into passages, seals each one (hash per passage, Merkle root per checkpoint) into a library.
+2. **Selection (RAG)**: for each question, the librarian proposes passages and recent messages are kept.
+3. **Verification (MAR)**: each passage is re-read from the sealed store and checked, within the session's allowed libraries only.
+4. **Computation (model)**: only the verified, bounded context is sent. The answer is sealed.
+
+## Use cases
+
+* **Individual**: months of conversation with a local model, a personal document library, one `.mar` file you can back up or move to another computer.
+* **Company**: one OpenAI-compatible endpoint in front of any cloud model; several agents (a doctor, a lawyer) with separate memories, windows and libraries on the same disk store; an auditable record of what each agent was shown.
+* **State / sovereignty**: memory that stays on local disks, verifiable offline, portable between systems without a vendor format (see the `.mar` file).
+
+## The `.mar` file: your portable intelligence
+
+A single file that contains your memory. You can copy it, send it, and import it on any MAR-compatible device. It is the end of lock-in.
+
+```bash
+mar export --all --output ~/Desktop/everything.mar   # every session in the store
+mar export --session work --no-media                 # one session, media as hashes only
+mar verify ~/Desktop/everything.mar                  # integrity check, imports nothing
+mar import ~/Desktop/everything.mar                  # full check, then merge (never overwrites)
+```
+
+* **Format**: a compressed binary archive (ZIP container) with `manifest.json` (format version, export date, sessions with their head, media list with hashes, hash of every file, global hash), `checkpoints/<session>.jsonl` (the full checkpoint tree of each session) and an optional `media/`. It is not readable in a text editor. A global seal covers every byte: change one byte anywhere and the import is refused.
+* **Media**: a message can reference an image or audio file by SHA-256 (`marMediaMessage`, `MARMediaStore`). On export you choose to embed the files (heavier) or keep only their hashes (lighter). On import each media is looked up by hash on the device, then extracted from the file, otherwise reported as *missing*: the AI knows it existed, it just cannot display it. No adapter attaches media automatically yet.
+* **Whole history**: `--all` (or the checkbox in the app) walks every sealed tab of the store. Each session keeps its checkpoint tree intact. Rough size: text compresses well; about 10 to 15 MB for 10,000 messages is a reasonable expectation, to be measured on your data.
+* **Import never overwrites.** New sessions are added; a session the file extends is extended; if your local copy is already ahead it is kept. If the same session ID has two different histories it is a **conflict**: the session ID is part of every checkpoint hash, so a session cannot be renamed; you keep your local version (the file's version of that session is ignored) or cancel the whole import.
+* **What a valid file proves, and what it does not.** It proves the file is internally consistent and untouched since it was written. It does not prove it is the history you really held: someone can build another, fully consistent file. Note the head hash of your sessions elsewhere (or anchor it) and compare with `mar verify --head <session>=<hash>`.
+
+## Quick start
+
+```bash
+mar ingest contract.pdf notes.md                  # seal documents (library lib-default)
+mar chat --model llama3.2 "What does clause 4 say?"   # Ollama + memory + documents
+mar proxy --port 8080 --window-size 4000          # OpenAI-compatible proxy (OPENAI_API_KEY from the environment)
+mar proxy --ollama                                # same, in front of local Ollama (no key)
+npm run app                                       # local web app (Conversation / Memory / Proxy tabs)
+```
+
+### The proxy
+
+Point any OpenAI-compatible client to `http://localhost:8080/v1` (or `http://localhost:8080/s/<name>/v1` for a named session, for clients that cannot set headers).
+
+* The proxy only touches `messages`. `tools`, `tool_choice`, `functions`, `function_call`, `response_format`, `stream_options` and every other field go through unchanged. Images and audio in the **current turn** go through untouched; other `/v1/*` routes (models, embeddings, audio...) are relayed as-is.
+* **Streaming** (`text/event-stream`) is relayed chunk by chunk, with no buffering; a copy is parsed to seal the final answer. A client that disconnects mid-stream seals nothing.
+* **Prompt caching.** OpenAI and Anthropic cache the *beginning* of a request. The context is therefore built in two parts: a **stable prefix** (system prompt + history in aligned blocks, identical from one turn to the next, growing only when a block completes) then a **variable part** (latest exchanges, RAG passages, your question). The RAG never touches the prefix. `--cache-control` adds `cache_control: {type: "ephemeral"}` on its last message for Anthropic-style upstreams (not validated against a real Anthropic endpoint; do not enable it for OpenAI).
+* The memory is MAR's: the history the client re-sends is replaced by the verified context. A conversation whose *earlier* turns contain images or tool calls is forwarded untouched and unremembered (`x-mar-passthrough` says why), rather than silently losing them (`nonTextHistory: 'drop'` changes that choice).
+* **Security**: listens on 127.0.0.1 only, rejects foreign `Host` headers, requires `application/json`, answers CORS preflight only for origins you list. If you configure an API key, add `MAR_ACCESS_TOKEN`, otherwise any local program can spend your key. Plain HTTP, no TLS.
+
+## Honest limits
+
+* **The store is on disk** (`MARDiskStore`: `index.jsonl`, `checkpoints/`, `content/`, lazily read, bounded RAM; measured with `npm run bench:disk`: 100,000 messages, store RAM about 0.4 MB after a verified tail read, about 3 MB after reading the whole history). It is **single-writer**: one process at a time per directory. The first verification of a very long chain reads every checkpoint once (O(depth)); later turns are O(1).
+* **The default RAG is basic**: lexical full-text (SQLite FTS5 through Node's built-in `node:sqlite`, Node ≥ 22.5, still flagged experimental). It does not find synonyms. Plug a vector RAG through `MAR_RAG_Interface` for semantic search.
+* **PDF ingestion is minimal**: text-based, unencrypted PDFs with ordinary fonts. Scanned PDFs, encrypted PDFs and some font encodings are refused with a clear message, never ingested as garbage.
+* **The proxy is plain local HTTP** and covers the OpenAI *chat completions* API only (not Anthropic's native API, nor the *responses* API). It was tested against a protocol-level fake of OpenAI (JSON, SSE, tools, images, errors) in the test suite; it has not been validated here against real Chatbox, Open WebUI or Cursor sessions. Note that some hosted clients call the API from their own servers and therefore cannot reach `localhost` at all.
+* **MAR proves consistency, not truth.** A chain proves a state was not altered; it does not authenticate who wrote it unless you add signatures (Ed25519) or an external anchor.
+* Cross-device sync, revocation and licensing are out of scope.
+
+---
 
 ## 🔍 From Black Box to Glass Box: MAR and the AGI Trust Problem
 

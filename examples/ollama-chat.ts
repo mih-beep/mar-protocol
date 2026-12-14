@@ -3,6 +3,7 @@
 //
 //   Avec Ollama (ollama serve, puis ollama pull llama3.2) :
 //     npx tsx examples/ollama-chat.ts "Mon code de test est 4242." "Quel est mon code ?"
+//     npx tsx examples/ollama-chat.ts --window-size=8000 "Bonjour"   (fenêtre active en tokens ; défaut 4000)
 //     OLLAMA_MODEL=mistral OLLAMA_URL=http://localhost:11434 npx tsx examples/ollama-chat.ts "Bonjour"
 //   Sans Ollama (faux serveur local, pour essayer la plomberie) :
 //     npx tsx examples/ollama-chat.ts --fake "Bonjour" "Encore moi"
@@ -15,7 +16,8 @@ import { MAROllama, MARContentStore, MARStorage } from '../src/index.js';
 
 const args = process.argv.slice(2);
 const fake = args.includes('--fake');
-const prompts = args.filter((a) => a !== '--fake');
+const windowFlag = args.find((a) => a.startsWith('--window-size='));
+const prompts = args.filter((a) => a !== '--fake' && !a.startsWith('--window-size='));
 if (prompts.length === 0) {
   console.error('Usage : npx tsx examples/ollama-chat.ts [--fake] "message 1" "message 2" ...');
   process.exit(2);
@@ -44,7 +46,7 @@ const store = new MARContentStore();
 const snap = await storage.load(); // lève si le fichier est corrompu : on ne reprend jamais un état douteux
 if (snap) store.importState(snap);
 
-const mar = new MAROllama({ model: process.env.OLLAMA_MODEL ?? 'llama3.2', baseUrl, store, budgetTokens: Number(process.env.MAR_BUDGET ?? 2000) });
+const mar = new MAROllama({ model: process.env.OLLAMA_MODEL ?? 'llama3.2', baseUrl, store, windowSize: Number(windowFlag ? windowFlag.split('=')[1] : (process.env.MAR_WINDOW_SIZE ?? process.env.MAR_BUDGET ?? 4000)) });
 console.log(`Historique repris et vérifié : ${mar.history('chat').length} message(s)${fake ? ' | moteur : faux Ollama local' : ` | Ollama : ${baseUrl}`}`);
 
 try {

@@ -4,7 +4,8 @@
  *   npm run app            puis ouvrir http://127.0.0.1:8787
  *
  * Variables : MAR_APP_PORT (8787), MAR_APP_DATA (./data/app), OLLAMA_URL (http://localhost:11434),
- *             MAR_BUDGET (2000 tokens estimés), MAR_HMAC_KEY (≥ 32 octets : état chiffré de MAC), MAR_APP_MAX_MODEL_GB (100).
+ *             MAR_WINDOW_SIZE ou --window-size=4000 (fenêtre active, défaut 4000 ; ancien nom : MAR_BUDGET),
+ *             MAR_APP_RAG (module d'un RAG, ex. ./plugins/example-rag.ts), MAR_HMAC_KEY (≥ 32 octets : état chiffré de MAC), MAR_APP_MAX_MODEL_GB (100).
  *
  * Sécurité : écoute 127.0.0.1 uniquement ; refuse les Host étrangers (DNS rebinding) ; toute écriture exige l'en-tête
  * `x-mar-app: 1` (une page web tierce ne peut pas l'envoyer sans pré-vol, qu'on ne répond jamais) et un Origin identique.
@@ -14,16 +15,25 @@ import * as http from 'node:http';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { MAROllama, MARContentStore, MARStorage, decodeMessage } from '../src/index.js';
+import { MAROllama, MARContentStore, MARStorage, marExportArchive, marVerifyArchive, marExportFile, marImportFile, marVerifyFile, marScanStore, MARMediaStore, MAROpenAIProxy, MARFileError, decodeMessage, assertWindowSize, checkWindowSize, MAR_DEFAULT_WINDOW, MAR_MIN_WINDOW, MAR_MAX_WINDOW, type MAR_RAG_Interface } from '../src/index.js';
 import { ModelLibrary, ModelError } from './models.js';
 
 export interface AppOptions {
   dataDir: string;
   ollamaUrl: string;
-  budgetTokens: number;
+  /** Fenêtre active par défaut, en tokens estimés. */
+  windowSize: number;
+  /** Moteur de recherche branché (MAR_RAG_Interface). Sans lui : derniers messages dans la fenêtre. */
+  rag?: MAR_RAG_Interface;
   hmacKey?: string;
   maxModelBytes: number;
   fetch?: typeof fetch;
+  /** Proxy OpenAI intégré (onglet « Proxy »). Port 8080 par défaut ; 0 : port libre (tests). */
+  proxyPort?: number;
+  /** API cible du proxy. Défaut : Ollama (`<ollamaUrl>/v1`), qui n'exige aucune clé. */
+  proxyUpstream?: string;
+  /** Clé de l'API cible, lue de l'environnement (jamais saisie dans la page, jamais renvoyée par l'API). */
+  proxyApiKey?: string;
 }
 
 const SESSION_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -50,6 +60,9 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
     return titles.get(id)!;
   };
   const busy = new Set<string>();
+  const media = new MARMediaStore(path.join(opts.dataDir, 'media'));
+  let proxy: MAROpenAIProxy | undefined;
+  let proxyInfo: { url: string; upstream: string } | undefined;
   let saveQueue: Promise<unknown> = Promise.resolve();
   const persist = () => {
     const run = saveQueue.then(() => storage.save(store.exportState()));
@@ -81,7 +94,6 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
 
 
   // --- Export / vérification d'un fichier .mar ------------------------------------------------------------------
-  const EXPORT_FORMAT = 'MAR-EXPORT/1';
   const MAX_EXPORT_BYTES = 256 * 2 ** 20;
   const readBody = async (req: http.IncomingMessage, limit: number): Promise<Buffer> => {
     const chunks: Buffer[] = [];
@@ -92,45 +104,6 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       chunks.push(c as Buffer);
     }
     return Buffer.concat(chunks);
-  };
-  /** Une session = sa chaîne de checkpoints + le contenu scellé de chacun. Refusé si la chaîne vivante ne se vérifie plus. */
-  const buildExport = (id: string) => {
-    const head = store.headOf(id);
-    if (!head) return null;
-    const messages = store.fullHistory(id).length; // lève si la chaîne ou un lot est altéré : on n'exporte pas un état douteux
-    const checkpoints: Record<string, unknown> = {};
-    const patches: Record<string, string[]> = {};
-    for (let cp: ReturnType<typeof store.lookup> = head; cp; ) {
-      checkpoints[cp.hash] = cp;
-      patches[cp.hash] = [...(store.contentOf(cp.hash) ?? [])];
-      const key: string | null = cp.parentHash ?? cp.parentSessionHash ?? null;
-      cp = key === null ? undefined : store.lookup(key);
-    }
-    const file = { format: EXPORT_FORMAT, session: id, exportedAt: new Date().toISOString(), head: { hash: head.hash, depth: head.depth }, messages, state: { headHash: null, checkpoints, pointers: { [id]: head.hash }, patches } };
-    const proof = { format: 'MAR-PROOF/1', session: id, exportedAt: file.exportedAt, head: file.head, messages };
-    return { file, proof };
-  };
-  /** Vérifie un .mar dans un store VIDE : chaque checkpoint, chaque racine de Merkle et chaque maillon sont recalculés. */
-  const verifyExport = (raw: Buffer, expectedHead?: string): { ok: boolean; [k: string]: unknown } => {
-    let doc: any;
-    try { doc = JSON.parse(raw.toString('utf8')); } catch { return { ok: false, error: "ce n'est pas un fichier .mar (JSON illisible)" }; }
-    if (!doc || doc.format !== EXPORT_FORMAT || typeof doc.session !== 'string' || !SESSION_RE.test(doc.session) || typeof doc.state !== 'object' || doc.state === null) {
-      return { ok: false, error: "ce n'est pas un fichier .mar de cette application (format inconnu)" };
-    }
-    try {
-      const fresh = new MARContentStore();
-      fresh.importState(doc.state);
-      const head = fresh.headOf(doc.session);
-      if (!head || Object.keys(doc.state.pointers).length !== 1) throw new Error('tête de session absente ou ambiguë');
-      if (doc.head?.hash !== head.hash || doc.head?.depth !== head.depth) throw new Error("la tête annoncée ne correspond pas à la chaîne");
-      const messages = fresh.fullHistory(doc.session).map(decodeMessage).length;
-      if (expectedHead !== undefined && expectedHead !== head.hash) {
-        return { ok: false, error: `cohérent en interne, mais la tête (${head.hash}) n'est pas celle attendue (${expectedHead}) : l'historique a pu être réécrit en entier`, head: head.hash, depth: head.depth, messages };
-      }
-      return { ok: true, session: doc.session, head: head.hash, depth: head.depth, messages, matchedExpectedHead: expectedHead !== undefined };
-    } catch (err) {
-      return { ok: false, error: (err as Error).message };
-    }
   };
 
   const server = http.createServer(async (req, res) => {
@@ -153,7 +126,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       if (method === 'GET' && url.pathname === '/api/status') {
         let ollama = false;
         try { ollama = (await doFetch(`${opts.ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(3000) })).ok; } catch { /* injoignable */ }
-        return send(res, 200, { ollama, ollamaUrl: opts.ollamaUrl, regulated: Boolean(opts.hmacKey), budgetTokens: opts.budgetTokens });
+        return send(res, 200, { ollama, ollamaUrl: opts.ollamaUrl, regulated: Boolean(opts.hmacKey), windowSize: opts.windowSize, windowMin: MAR_MIN_WINDOW, windowMax: MAR_MAX_WINDOW, rag: Boolean(opts.rag) });
       }
 
       if (method === 'GET' && url.pathname === '/api/models') {
@@ -183,27 +156,92 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         return send(res, 200, { ok: true, model: name });
       }
 
+      if (method === 'GET' && url.pathname === '/api/window-check') {
+        const size = Number(url.searchParams.get('size'));
+        try { assertWindowSize(size); } catch (err) { return send(res, 400, { error: (err as Error).message }); }
+        return send(res, 200, checkWindowSize(size));
+      }
+
       if (method === 'GET' && url.pathname === '/api/sessions') {
-        const ids = Object.keys(store.exportState().pointers);
+        const ids = Object.keys(store.exportState().pointers).filter((id) => !id.startsWith('lib-')); // les bibliothèques de documents ne sont pas des conversations
         return send(res, 200, { sessions: ids.map((id) => ({ id, title: titleOf(id), depth: store.headOf(id)?.depth ?? 0 })) });
+      }
+
+
+      // --- Mémoire : fichier .mar (export, import, vérification) ---------------------------------------------------
+      if (method === 'GET' && url.pathname === '/api/memory/scan') {
+        const all = url.searchParams.get('all') === '1';
+        const session = url.searchParams.get('session') ?? '';
+        if (!all && !SESSION_RE.test(session)) return send(res, 400, { error: 'identifiant de session invalide' });
+        try {
+          const scan = marScanStore(store, all ? 'all' : [session]);
+          return send(res, 200, { sessions: scan.sessions.length, messages: scan.messages, media: scan.media.length, images: scan.images });
+        } catch (err) { return send(res, err instanceof MARFileError ? 404 : 409, { error: (err as Error).message }); }
+      }
+      if (method === 'GET' && url.pathname === '/api/memory/export') {
+        const all = url.searchParams.get('all') === '1';
+        const session = url.searchParams.get('session') ?? '';
+        if (!all && !SESSION_RE.test(session)) return send(res, 400, { error: 'identifiant de session invalide' });
+        try {
+          const out = await marExportFile(store, { sessions: all ? 'all' : [session], agent: 'assistant', media, includeMedia: url.searchParams.get('media') === '1' });
+          res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${out.defaultName}"`, 'content-length': String(out.bytes.length), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+          return void res.end(out.bytes);
+        } catch (err) { return send(res, err instanceof MARFileError ? 404 : 409, { error: `export refusé : ${(err as Error).message}` }); }
+      }
+      if (method === 'POST' && url.pathname === '/api/memory/import') {
+        const onConflict = url.searchParams.get('onConflict') === 'keep' ? 'keep' : 'abort';
+        const bytes = await readBody(req, MAX_EXPORT_BYTES);
+        try {
+          const r = await marImportFile(bytes, { store, media, onConflict });
+          if (!r.dryRun && r.messagesAdded > 0) { titles.clear(); await persist(); }
+          return send(res, 200, { ok: true, imported: r.imported, messagesAdded: r.messagesAdded, kept: r.conflicts.length, missingMedia: r.media.missing.length, sessions: r.sessions.map((x) => ({ id: x.id, status: x.status })) });
+        } catch (err) {
+          if (err instanceof MARFileError) {
+            const conflict = /existe déjà ici avec un historique différent/.test(err.message);
+            return send(res, conflict ? 409 : 422, { ok: false, error: err.message, conflict });
+          }
+          throw err;
+        }
+      }
+
+      // --- Proxy OpenAI ----------------------------------------------------------------------------------------------
+      if (method === 'GET' && url.pathname === '/api/proxy') {
+        return send(res, 200, { active: proxy !== undefined, url: proxyInfo?.url ?? null, upstream: proxyInfo?.upstream ?? opts.proxyUpstream ?? `${opts.ollamaUrl}/v1`, keyConfigured: Boolean(opts.proxyApiKey), windowSize: opts.windowSize });
+      }
+      if (method === 'POST' && url.pathname === '/api/proxy/start') {
+        if (proxy) return send(res, 200, { active: true, url: proxyInfo!.url });
+        const upstream = (opts.proxyUpstream ?? `${opts.ollamaUrl}/v1`).replace(/\/+$/, '');
+        const p = new MAROpenAIProxy({
+          store, upstreamUrl: upstream, apiKey: opts.proxyApiKey, windowSize: opts.windowSize, rag: opts.rag, fetch: doFetch,
+          onEvent: (e) => { if (e.type === 'turn' && e.sealed) { titles.clear(); void persist(); } }
+        });
+        try { const l = await p.listen(opts.proxyPort ?? 8080); proxy = p; proxyInfo = { url: l.url, upstream }; }
+        catch (err) { return send(res, 409, { error: `le proxy n'a pas pu démarrer : ${(err as Error).message}` }); }
+        return send(res, 200, { active: true, url: proxyInfo!.url });
+      }
+      if (method === 'POST' && url.pathname === '/api/proxy/stop') {
+        if (proxy) { await proxy.close(); proxy = undefined; proxyInfo = undefined; }
+        return send(res, 200, { active: false });
       }
 
       const ex = /^\/api\/sessions\/([^/]+)\/(export|proof)$/.exec(url.pathname);
       if (method === 'GET' && ex) {
         const id = decodeURIComponent(ex[1]);
         if (!SESSION_RE.test(id)) return send(res, 400, { error: 'identifiant de session invalide' });
-        let built: ReturnType<typeof buildExport>;
-        try { built = buildExport(id); } catch (err) { return send(res, 409, { error: `export refusé : ${(err as Error).message}` }); }
+        let built: ReturnType<typeof marExportArchive>;
+        try { built = marExportArchive(store, id); } catch (err) { return send(res, 409, { error: `export refusé : ${(err as Error).message}` }); }
         if (!built) return send(res, 404, { error: 'session vide ou inconnue' });
         const isProof = ex[2] === 'proof';
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="${id}${isProof ? '.mar.proof.json' : '.mar'}"`, 'cache-control': 'no-store' });
-        return void res.end(JSON.stringify(isProof ? built.proof : built.file));
+        return void res.end(JSON.stringify(isProof ? built.proof : built.archive));
       }
 
       if (method === 'POST' && url.pathname === '/api/verify') {
         const expected = url.searchParams.get('head') ?? undefined;
         if (expected !== undefined && !/^[0-9a-f]{64}$/.test(expected)) return send(res, 400, { error: 'empreinte attendue invalide (64 hexadécimaux)' });
-        return send(res, 200, verifyExport(await readBody(req, MAX_EXPORT_BYTES), expected));
+        const bytes = await readBody(req, MAX_EXPORT_BYTES);
+        if (bytes.subarray(0, 2).toString() === 'PK') return send(res, 200, marVerifyFile(bytes)); // nouveau fichier .mar (archive)
+        return send(res, 200, marVerifyArchive(bytes, expected)); // ancien format JSON
       }
 
       const m = /^\/api\/sessions\/([^/]+)$/.exec(url.pathname);
@@ -228,18 +266,23 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         if (!SESSION_RE.test(session)) return send(res, 400, { error: 'identifiant de session invalide' });
         if (model.length === 0 || model.length > 200) return send(res, 400, { error: 'modèle manquant' });
         if (message.length === 0 || message.length > MAX_MESSAGE_CHARS) return send(res, 400, { error: `message vide ou trop long (max ${MAX_MESSAGE_CHARS})` });
+        let windowSize = opts.windowSize;
+        if (b.windowSize !== undefined) {
+          try { windowSize = assertWindowSize(b.windowSize); } catch (err) { return send(res, 400, { error: (err as Error).message }); }
+        }
         if (busy.has(session)) return send(res, 409, { error: 'un tour est déjà en cours sur cette session' });
         busy.add(session);
         try {
           // Une instance par requête : elle repart de la tête du store, jamais d'un état d'agent périmé.
-          const mar = new MAROllama({ model, baseUrl: opts.ollamaUrl, budgetTokens: opts.budgetTokens, store, fetch: doFetch });
+          const warnings: string[] = [];
+          const mar = new MAROllama({ model, baseUrl: opts.ollamaUrl, windowSize, rag: opts.rag, store, fetch: doFetch, onWarning: (w) => warnings.push(w) });
           const turn = await mar.chat(session, message);
           titleOf(session);
           let saved = true;
           try { await persist(); } catch { saved = false; }
           return send(res, 200, {
             text: turn.text, depth: turn.checkpoint.depth, hash: turn.checkpoint.hash,
-            promptTokens: turn.promptTokens, contextMessages: turn.contextMessages, totalMessages: turn.totalMessages,
+            promptTokens: turn.promptTokens, windowSize, warnings, rag: turn.rag, contextMessages: turn.contextMessages, totalMessages: turn.totalMessages,
             saved, ...(saved ? {} : { warning: "le tour est scellé en mémoire mais l'écriture sur disque a échoué" })
           });
         } finally {
@@ -254,7 +297,25 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       return send(res, /\[MAR-Ollama\]/.test(msg) ? 502 : 500, { error: msg });
     }
   });
+  server.on('close', () => { void proxy?.close(); });
   return server;
+}
+
+/** `--window-size=4000` en ligne de commande, sinon MAR_WINDOW_SIZE (ou l'ancien MAR_BUDGET), sinon 4000. */
+function windowFromEnv(): number {
+  const flag = process.argv.find((a) => a.startsWith('--window-size='));
+  return Number(flag ? flag.split('=')[1] : (process.env.MAR_WINDOW_SIZE ?? process.env.MAR_BUDGET ?? MAR_DEFAULT_WINDOW));
+}
+
+/** MAR_APP_RAG=./plugins/example-rag.ts : module dont l'export par défaut est une classe (ou un objet) MAR_RAG_Interface. */
+async function ragFromEnv(): Promise<MAR_RAG_Interface | undefined> {
+  const file = process.env.MAR_APP_RAG;
+  if (!file) return undefined;
+  const mod = await import(pathToFileURL(path.resolve(file)).href);
+  const exported = mod.default ?? mod.rag;
+  const rag = typeof exported === 'function' ? new exported() : exported;
+  if (typeof rag?.search !== 'function') throw new Error(`MAR_APP_RAG : ${file} doit exporter par défaut un objet ou une classe avec search(query, maxTokens)`);
+  return rag;
 }
 
 async function main() {
@@ -262,8 +323,12 @@ async function main() {
   const server = await createApp({
     dataDir: process.env.MAR_APP_DATA ?? './data/app',
     ollamaUrl: process.env.OLLAMA_URL ?? 'http://localhost:11434',
-    budgetTokens: Number(process.env.MAR_BUDGET ?? 2000),
+    windowSize: assertWindowSize(windowFromEnv()),
+    rag: await ragFromEnv(),
     hmacKey: process.env.MAR_HMAC_KEY,
+    proxyApiKey: process.env.MAR_PROXY_UPSTREAM ? (process.env.MAR_UPSTREAM_API_KEY ?? process.env.OPENAI_API_KEY) : undefined, // sans API cible choisie, le proxy vise Ollama : aucune clé à envoyer
+    proxyUpstream: process.env.MAR_PROXY_UPSTREAM,
+    proxyPort: Number(process.env.MAR_PROXY_PORT ?? 8080),
     maxModelBytes: Number(process.env.MAR_APP_MAX_MODEL_GB ?? 100) * 2 ** 30
   });
   server.listen(port, '127.0.0.1', () => console.log(`MAR App : http://127.0.0.1:${port}  (Ollama : ${process.env.OLLAMA_URL ?? 'http://localhost:11434'})`));

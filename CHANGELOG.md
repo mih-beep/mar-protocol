@@ -2,6 +2,28 @@
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les versions suivent le [versionnement sémantique](https://semver.org/lang/fr/).
 
+## [2.0.0] - 2026-12-14
+
+### Ajouté
+
+- `MARStore` (interface) et `MARDiskStore` : store sur disque (`index.jsonl`, `checkpoints/`, `content/`, `heads.json`), lecture à la demande, caches bornés, relecture et vérification à chaque lecture, reprise après arrêt brutal, HMAC optionnel. Mesuré : 100 000 messages, RAM du store ≈ 0,4 Mo (≈ 3 Mo après lecture de tout l'historique). Mono-écrivain. `marSyncTab`, `marVerifyAll`, `npm run bench:disk`.
+- `MARDocumentIngester` / `MAROllama.ingestFile` : ingestion de TXT, MD et PDF texte simple en passages scellés (hash par passage, racine de Merkle par checkpoint), idempotente.
+- `MARLocalRag` : RAG par défaut sans configuration (SQLite FTS5 via `node:sqlite`, Node ≥ 22.5), indexation incrémentale du contenu scellé.
+- `MAROpenAIProxy` : proxy compatible OpenAI (`/v1/chat/completions`), préfixe stable pour le cache de l'amont (option `cache_control`), `tools`/`functions`/images du tour courant transmis intacts, SSE relayé sans tampon, autres routes `/v1/*` relayées, sessions par chemin ou en-tête, protections locales (Host, CORS fermé, jeton d'accès).
+- Fichier `.mar` (`marExportFile`, `marImportFile`, `marVerifyFile`, `marScanStore`, `MARMediaStore`, `marMediaMessage`) : archive ZIP binaire scellée, export d'une session ou de tout l'historique, médias inclus ou en empreintes, import sans écrasement (fusion, conflits), vérification complète.
+- CLI `mar` : `chat`, `proxy`, `ingest`, `export`, `import`, `verify`.
+- Application locale : onglets Mémoire (export/import `.mar`) et Proxy.
+- RAG : `MAR_RAG_Interface`, curseur `windowSize` (défaut 4 000), `checkWindowSize`, `marBuildContext`.
+
+### Modifié (changements incompatibles, d'où la version majeure)
+
+- Fenêtre par défaut : 4 000 tokens. `MAROllama` devient générique (`MAROllama<S extends MARStore>`). `verifyContextTokens` prend des options (`allowedTabs`). `MARRagRole` accepte `'document'`, `MARRagContext.tabs` est fourni.
+- `MARRegulatedStorage.save` écrit l'instantané de l'appel (correction d'une course).
+
+### Sécurité
+
+- Un passage de RAG ne peut plus citer un checkpoint d'une autre session du même store (liste d'onglets autorisés appliquée avant toute lecture).
+
 ## [1.2.1] - 2026-12-05
 
 Première publication publique.

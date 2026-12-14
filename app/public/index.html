@@ -33,6 +33,14 @@
   textarea { flex:1; font:inherit; resize:none; height:56px; padding:8px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink); }
   dialog { border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--ink); max-width:560px; width:92vw; }
   dialog h2 { margin-top:0; font-size:16px; } .row { display:flex; gap:8px; align-items:center; margin:8px 0; flex-wrap:wrap; }
+  [hidden] { display:none !important; }
+  main[data-tab=memory] .chatpart, main[data-tab=proxy] .chatpart { display:none !important; }
+  nav#tabs { display:flex; gap:4px; padding:8px 16px 0; background:var(--panel); border-bottom:1px solid var(--line); }
+  nav#tabs button { border-radius:6px 6px 0 0; border-bottom:0; } nav#tabs button.on { background:var(--bg); outline:1px solid var(--acc); }
+  .panel { flex:1; overflow:auto; padding:20px 24px; max-width:760px; } .panel h2 { margin:0 0 6px; font-size:18px; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--bad); margin-right:6px; } .dot.on { background:var(--ok); }
+  .drop { border:2px dashed var(--line); border-radius:10px; padding:22px; text-align:center; color:var(--mute); } .drop.over { border-color:var(--acc); color:var(--ink); }
+  .url { font-family:ui-monospace, monospace; padding:6px 10px; border:1px solid var(--line); border-radius:6px; background:var(--panel); }
   progress { width:100%; } .err { color:var(--bad); } code { font-family:ui-monospace, monospace; font-size:12px; }
 </style>
 </head>
@@ -44,19 +52,38 @@
   <div id="sessions"></div>
   <div class="side-foot"><button id="open-models">Modèles (GGUF)</button><div class="note" id="engine-state">…</div></div>
 </aside>
-<main>
-  <header>
+<main data-tab="chat">
+  <nav id="tabs"><button class="on" data-tab="chat">Conversation</button><button data-tab="memory">Mémoire</button><button data-tab="proxy">Proxy</button></nav>
+  <section class="panel" id="tab-memory" hidden>
+    <h2>Mémoire</h2>
+    <p class="note">Votre mémoire tient dans un seul fichier <code>.mar</code> : vous pouvez le copier, l'envoyer, l'importer sur un autre appareil. Rien n'est écrasé à l'import.</p>
+    <div class="row"><button class="primary" id="mem-export">Exporter</button>
+      <label><input type="checkbox" id="mem-all"> Inclure tout mon historique (toutes les conversations)</label></div>
+    <div id="mem-export-msg" class="note"></div>
+    <h2 style="margin-top:26px">Importer</h2>
+    <div class="drop" id="mem-drop">Glissez un fichier <code>.mar</code> ici, ou <button id="mem-import">Ouvrir…</button></div>
+    <input type="file" id="mem-file" accept=".mar" hidden>
+    <div id="mem-import-msg" style="margin-top:10px"></div>
+  </section>
+  <section class="panel" id="tab-proxy" hidden>
+    <h2>Proxy</h2>
+    <p class="note">Permet d'utiliser MAR avec n'importe quelle application (Cursor, Chatbox, etc.).</p>
+    <div class="row"><span id="px-state"><span class="dot"></span>Inactif</span><button class="primary" id="px-toggle">Démarrer le Proxy</button></div>
+    <div class="row" id="px-urlrow" hidden><span class="url" id="px-url"></span><button id="px-copy">Copier</button></div>
+    <div class="note" id="px-info"></div>
+  </section>
+  <header class="chatpart">
     <label>Modèle <select id="model"></select></label>
+    <label>Fenêtre <input type="range" id="win" min="0" max="6" step="1" value="1" style="vertical-align:middle;width:120px"> <b id="win-val">4000</b> tokens</label>
+    <span id="win-info" tabindex="0" role="note" aria-label="Plus la fenêtre est petite, plus l'IA est rapide et légère. Plus elle est grande, plus elle peut analyser de texte d'un coup. MAR s'occupe du reste sur le disque." title="Plus la fenêtre est petite, plus l'IA est rapide et légère. Plus elle est grande, plus elle peut analyser de texte d'un coup. MAR s'occupe du reste sur le disque." style="cursor:help;border:1px solid var(--line);border-radius:99px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;color:var(--mute)">ⓘ</span>
     <span id="badge">—</span>
     <span class="note" id="chain"></span>
     <span style="flex:1"></span>
-    <button id="export" disabled>Exporter la mémoire</button>
-    <button id="verify">Vérifier un fichier…</button>
-    <input type="file" id="verify-file" accept=".mar,application/json" hidden>
   </header>
-  <div id="verdict" hidden style="padding:10px 16px;font-size:14px;border-bottom:1px solid var(--line)"></div>
-  <div id="log"><div class="note">Choisissez un modèle, écrivez, fermez la page, revenez : la conversation est relue depuis la chaîne MAR et revérifiée.</div></div>
-  <form id="form">
+  <div class="chatpart" id="win-warn" hidden style="padding:8px 16px;font-size:13px;color:var(--bad);border-bottom:1px solid var(--line)"></div>
+  <div class="chatpart" id="verdict" hidden style="padding:10px 16px;font-size:14px;border-bottom:1px solid var(--line)"></div>
+  <div class="chatpart" id="log"><div class="note">Choisissez un modèle, écrivez, fermez la page, revenez : la conversation est relue depuis la chaîne MAR et revérifiée.</div></div>
+  <form id="form" class="chatpart">
     <textarea id="input" placeholder="Votre message (Entrée pour envoyer, Maj+Entrée pour une ligne)" required></textarea>
     <button class="primary" id="send">Envoyer</button>
   </form>
@@ -86,6 +113,15 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
   return data;
 }
+
+const WINDOWS = [2000, 4000, 8000, 16000, 32000, 64000, 128000];
+const winSize = () => WINDOWS[Number($('win').value)];
+async function updateWindow() {
+  $('win-val').textContent = winSize(); const box = $('win-warn');
+  try { const c = await api('/api/window-check?size=' + winSize()); box.hidden = c.ok; box.textContent = c.warnings.join(' '); }
+  catch (e) { box.hidden = false; box.textContent = e.message; }
+}
+$('win').oninput = updateWindow;
 function bubble(role, text, meta) {
   const d = document.createElement('div'); d.className = 'msg ' + role; d.textContent = text;
   if (meta) { const m = document.createElement('div'); m.className = 'meta'; m.textContent = meta; d.appendChild(m); }
@@ -123,10 +159,10 @@ async function openSession(id) {
   const r = await api('/api/sessions/' + encodeURIComponent(id));
   if (!r.verified) { setBadge('bad', 'chaîne invalide'); bubble('assistant', 'Cette conversation ne passe plus la vérification : ' + r.error); return refreshSessions(); }
   r.messages.forEach((m) => bubble(m.role, m.content));
-  setBadge('ok', r.head ? 'vérifiée' : 'nouvelle'); $('export').disabled = !r.head; $('chain').textContent = r.head ? 'tête ' + r.head.hash.slice(0, 12) + '… · profondeur ' + r.head.depth : '';
+  setBadge('ok', r.head ? 'vérifiée' : 'nouvelle'); $('chain').textContent = r.head ? 'tête ' + r.head.hash.slice(0, 12) + '… · profondeur ' + r.head.depth : '';
   refreshSessions();
 }
-$('new').onclick = () => { $('export').disabled = true; session = newId(); $('log').textContent = ''; setBadge('', 'nouvelle'); $('chain').textContent = ''; refreshSessions(); $('input').focus(); };
+$('new').onclick = () => { session = newId(); $('log').textContent = ''; setBadge('', 'nouvelle'); $('chain').textContent = ''; refreshSessions(); $('input').focus(); };
 
 $('form').onsubmit = async (e) => {
   e.preventDefault(); if (busy) return;
@@ -136,11 +172,11 @@ $('form').onsubmit = async (e) => {
   busy = true; $('send').disabled = true; $('input').value = '';
   bubble('user', text); const wait = bubble('assistant', 'Le modèle réfléchit… (un premier appel peut charger le modèle en mémoire : plusieurs secondes)');
   try {
-    const t = await api('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session, model, message: text }) });
+    const t = await api('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session, model, message: text, windowSize: winSize() }) });
     wait.textContent = t.text;
     const m = document.createElement('div'); m.className = 'meta';
     m.textContent = 'checkpoint ' + t.depth + ' · ' + t.hash.slice(0, 12) + '… · contexte ' + t.contextMessages + '/' + t.totalMessages + ' msg · prefill ' + (t.promptTokens ?? '?') + ' tok' + (t.saved ? '' : ' · NON ENREGISTRÉ SUR DISQUE');
-    wait.appendChild(m); $('export').disabled = false; setBadge('ok', 'vérifiée'); $('chain').textContent = 'tête ' + t.hash.slice(0, 12) + '… · profondeur ' + t.depth;
+    wait.appendChild(m); setBadge('ok', 'vérifiée'); $('chain').textContent = 'tête ' + t.hash.slice(0, 12) + '… · profondeur ' + t.depth;
     refreshSessions();
   } catch (err) { wait.textContent = 'Échec : ' + err.message + ' (rien n’a été scellé pour ce message)'; wait.classList.add('err'); }
   finally { busy = false; $('send').disabled = false; $('input').focus(); }
@@ -148,19 +184,81 @@ $('form').onsubmit = async (e) => {
 $('input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); } });
 
 
-function download(path) { const a = document.createElement('a'); a.href = path; a.click(); }
-$('export').onclick = () => { if (!session) return; download('/api/sessions/' + encodeURIComponent(session) + '/export'); setTimeout(() => download('/api/sessions/' + encodeURIComponent(session) + '/proof'), 400); };
-$('verify').onclick = () => $('verify-file').click();
-$('verify-file').onchange = async () => {
-  const f = $('verify-file').files[0]; if (!f) return; const box = $('verdict'); box.hidden = false; box.textContent = 'Vérification de ' + f.name + '…';
-  box.style.color = '';
-  const expected = (prompt('Empreinte de tête attendue (facultatif : collez celle du fichier .proof, ou laissez vide) :') || '').trim();
+
+// --- onglets ---------------------------------------------------------------------------------------------------
+document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
+  const t = b.dataset.tab; document.querySelector('main').dataset.tab = t;
+  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  $('tab-memory').hidden = t !== 'memory'; $('tab-proxy').hidden = t !== 'proxy';
+  if (t === 'proxy') refreshProxy();
+});
+
+// --- Mémoire : fichier .mar ------------------------------------------------------------------------------------
+const plural = (n, one, many) => n + ' ' + (n > 1 ? (many || one + 's') : one);
+async function saveFile(blob, name, handle) {
+  if (handle) { const w = await handle.createWritable(); await w.write(blob); await w.close(); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+$('mem-export').onclick = async () => {
+  const msg = $('mem-export-msg'); msg.className = 'note'; msg.textContent = '';
+  const all = $('mem-all').checked;
+  if (!all && !session) { msg.textContent = 'Ouvrez une conversation, ou cochez « Inclure tout mon historique ».'; return; }
+  const name = 'assistant-' + new Date().toISOString().slice(0, 10) + '.mar'; let handle = null;
+  if (window.showSaveFilePicker) { // fenêtre « Enregistrer sous… » du système (appelée en premier : elle exige un clic récent)
+    try { handle = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Fichier MAR', accept: { 'application/octet-stream': ['.mar'] } }] }); }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
   try {
-    const r = await api('/api/verify' + (expected ? '?head=' + encodeURIComponent(expected) : ''), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: f });
-    if (r.ok) { box.style.color = 'var(--ok)'; box.textContent = '✔ INTACT : ' + r.messages + ' messages, ' + (r.depth + 1) + ' checkpoints, tête ' + r.head.slice(0, 16) + '…' + (r.matchedExpectedHead ? ' (identique à l’empreinte attendue)' : ' (cohérence interne uniquement : comparez la tête à une empreinte que vous avez gardée)'); }
-    else { box.style.color = 'var(--bad)'; box.textContent = '✘ INVALIDE : ' + r.error; }
-  } catch (e) { box.style.color = 'var(--bad)'; box.textContent = '✘ Vérification impossible : ' + e.message; }
-  $('verify-file').value = '';
+    const q = all ? 'all=1' : 'session=' + encodeURIComponent(session);
+    const scan = await api('/api/memory/scan?' + q);
+    if (all && !confirm("J'ai trouvé " + plural(scan.sessions, 'conversation') + ' (' + plural(scan.messages, 'message') + ' au total). Tout inclure dans le fichier ?')) return;
+    let media = 0;
+    if (scan.media > 0) media = confirm("J'ai trouvé " + plural(scan.media, scan.images === scan.media ? 'image' : 'média') + '. Les inclure dans le fichier (plus lourd) ?\nOK : les inclure.  Annuler : ne garder que leur empreinte (plus léger).') ? 1 : 0;
+    const r = await fetch('/api/memory/export?' + q + '&media=' + media, { headers: H });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
+    await saveFile(await r.blob(), name, handle);
+    msg.className = 'note'; msg.style.color = 'var(--ok)'; msg.textContent = '✓ Fichier enregistré : ' + plural(scan.sessions, 'conversation') + ', ' + plural(scan.messages, 'message') + '.';
+  } catch (e) { msg.style.color = 'var(--bad)'; msg.textContent = '✗ ' + e.message; }
+};
+async function importMar(file) {
+  const box = $('mem-import-msg'); box.style.color = ''; box.textContent = 'Vérification de ' + file.name + '…';
+  const post = async (mode) => { const r = await fetch('/api/memory/import?onConflict=' + mode, { method: 'POST', headers: { ...H, 'content-type': 'application/octet-stream' }, body: file }); return { status: r.status, data: await r.json().catch(() => ({})) }; };
+  try {
+    let r = await post('abort');
+    if (r.status === 409 && r.data.conflict && confirm(r.data.error.replace(/ \(aucune.*$/, '') + '\n\nGarder ma version locale de cette conversation et importer le reste ?')) r = await post('keep');
+    if (r.status !== 200) { box.style.color = 'var(--bad)'; box.textContent = '✗ ' + (r.data.error || 'import refusé'); return; }
+    const d = r.data; box.style.color = 'var(--ok)';
+    box.textContent = '✓ ' + plural(d.imported, 'conversation importée', 'conversations importées') + ' (' + plural(d.messagesAdded, 'message ajouté', 'messages ajoutés') + ').' + (d.kept ? ' ' + plural(d.kept, 'conversation locale conservée', 'conversations locales conservées') + '.' : '') + (d.missingMedia ? ' ' + plural(d.missingMedia, 'média manquant', 'médias manquants') + '.' : '');
+    refreshSessions();
+  } catch (e) { box.style.color = 'var(--bad)'; box.textContent = '✗ ' + e.message; }
+}
+$('mem-import').onclick = () => $('mem-file').click();
+$('mem-file').onchange = () => { const f = $('mem-file').files[0]; $('mem-file').value = ''; if (f) importMar(f); };
+const drop = $('mem-drop');
+['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) importMar(f); });
+
+// --- Proxy -----------------------------------------------------------------------------------------------------
+async function refreshProxy() {
+  try {
+    const p = await api('/api/proxy');
+    $('px-state').innerHTML = '<span class="dot' + (p.active ? ' on' : '') + '"></span>' + (p.active ? 'Actif' : 'Inactif');
+    $('px-toggle').textContent = p.active ? 'Arrêter le Proxy' : 'Démarrer le Proxy';
+    $('px-urlrow').hidden = !p.active; $('px-url').textContent = p.url || '';
+    $('px-info').textContent = 'API cible : ' + p.upstream + (p.keyConfigured ? ' (clé lue dans l’environnement)' : '') + ' · fenêtre ' + p.windowSize + ' tokens.' + (p.active ? ' Dans votre application, choisissez « OpenAI compatible » et collez l’adresse ci-dessus (clé quelconque).' : '');
+  } catch (e) { $('px-info').textContent = e.message; }
+}
+$('px-toggle').onclick = async () => {
+  $('px-toggle').disabled = true;
+  try { const p = await api('/api/proxy'); await api(p.active ? '/api/proxy/stop' : '/api/proxy/start', { method: 'POST' }); }
+  catch (e) { $('px-info').textContent = '✗ ' + e.message; $('px-toggle').disabled = false; return; }
+  $('px-toggle').disabled = false; refreshProxy();
+};
+$('px-copy').onclick = async () => {
+  const t = $('px-url').textContent;
+  try { await navigator.clipboard.writeText(t); } catch (e) { const r = document.createRange(); r.selectNodeContents($('px-url')); getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand('copy'); }
+  $('px-copy').textContent = 'Copié ✓'; setTimeout(() => ($('px-copy').textContent = 'Copier'), 1500);
 };
 
 $('open-models').onclick = () => { $('models-dlg').showModal(); refreshModels(); };
@@ -183,7 +281,7 @@ $('upload').onclick = () => {
   xhr.send(f);
 };
 
-(async () => { await refreshStatus(); await refreshModels().catch(() => {}); await refreshSessions().catch(() => {}); })();
+(async () => { try { const s = await api('/api/status'); const i = WINDOWS.indexOf(s.windowSize); $('win').value = i >= 0 ? i : 1; } catch (e) {} updateWindow(); await refreshStatus(); await refreshModels().catch(() => {}); await refreshSessions().catch(() => {}); })();
 </script>
 </body>
 </html>
