@@ -19,7 +19,13 @@
  */
 import { MARAgent } from './mar-agent.js';
 import { MARContentStore } from '../content-store.js';
+import { marSyncTab, type MARStore } from '../store.js';
+import { MARDocumentIngester, MAR_DEFAULT_LIBRARY, type MARIngestResult } from '../ingest.js';
 import type { MARCheckpoint } from '../mar-core.js';
+import {
+  MARRagError, MAR_DEFAULT_WINDOW, assertWindowSize, checkWindowSize, marBuildContext,
+  type MARHardware, type MAR_RAG_Interface, type MARRagReport
+} from '../rag.js';
 
 export type MAROllamaRole = 'user' | 'assistant';
 
@@ -35,13 +41,40 @@ export class MAROllamaError extends Error {
   }
 }
 
-export interface MAROllamaOptions {
+export interface MAROllamaOptions<S extends MARStore = MARContentStore> {
   /** Nom du modèle Ollama (ex. « llama3.2 »). Obligatoire. */
   model: string;
   /** Adresse d'Ollama. Défaut : http://localhost:11434 */
   baseUrl?: string;
-  /** Budget de contexte, en tokens estimés (octets / 4). Défaut : 2000. */
+  /** Budget de contexte, en tokens estimés (octets / 4). Ancien nom de `windowSize` ; défaut : 4000 si aucun des deux n'est donné. */
   budgetTokens?: number;
+  /**
+   * « Curseur de tokens » : taille de la fenêtre active envoyée au modèle (estimation octets / 4). Défaut : 4000.
+   * Validée (entier entre 256 et 10 000 000) et comparée à la mémoire de la machine : voir `onWarning`.
+   * Si vous le donnez, `num_ctx` est transmis à Ollama (fenêtre + marge de réponse) sauf si vous l'avez fixé vous-même ;
+   * sans cela Ollama tronque silencieusement au contexte par défaut du modèle.
+   */
+  windowSize?: number;
+  /** Matériel connu, pour affiner l'avertissement de saturation (RAM totale/libre, taille du modèle, KV cache par token). */
+  hardware?: MARHardware;
+  /** Reçoit les avertissements de saturation mémoire. Défaut : console.warn. */
+  onWarning?: (message: string) => void;
+  /**
+   * Moteur de recherche branché (voir MAR_RAG_Interface). Sans lui : sélection par défaut (derniers messages dans la fenêtre).
+   * Avec lui, à chaque tour : les `recentMessages` derniers messages sont gardés, le RAG reçoit le reste du budget,
+   * et ses passages sont vérifiés contre le contenu scellé avant d'être envoyés.
+   */
+  rag?: MAR_RAG_Interface;
+  /** Avec un RAG : nombre de derniers messages toujours gardés (continuité de la conversation). Défaut : 2. */
+  recentMessages?: number;
+  /** Avec un RAG : accepter les passages sans référence (non vérifiables). Défaut : false, ils sont écartés. */
+  allowUnverifiedRag?: boolean;
+  /** Onglets de documents (voir MARDocumentIngester) que cet agent peut citer. Sans cette liste, aucun autre onglet n'est citable. */
+  libraries?: readonly string[];
+  /** Agent partagé (par exemple un seul pour tout le serveur) : évite de rétablir l'onglet à chaque instance. Il doit sceller dans `store`. */
+  agent?: MARAgent;
+  /** Marge de tokens laissée à la réponse quand `num_ctx` est fixé automatiquement. Défaut : 1024. */
+  replyReserveTokens?: number;
   /** Message système envoyé à chaque appel. Il n'est pas scellé : il appartient à la configuration, pas à la mémoire. */
   system?: string;
   /** Options du moteur transmises telles quelles (temperature, num_ctx...). */
@@ -49,7 +82,7 @@ export interface MAROllamaOptions {
   /** Délai maximal d'un appel, en ms. Défaut : 120000. */
   timeoutMs?: number;
   /** Store existant (par exemple après `importState`) : permet de reprendre une session. */
-  store?: MARContentStore;
+  store?: S;
   /** Remplace la sélection par défaut (les derniers messages dans le budget). Reçoit l'historique vérifié. */
   select?: (history: readonly MAROllamaMessage[], budgetTokens: number) => MAROllamaMessage[];
   /** Pour les tests ou un proxy : remplace `fetch`. */
@@ -65,6 +98,8 @@ export interface MAROllamaTurn {
   /** Messages envoyés au modèle / messages en mémoire avant ce tour. */
   contextMessages: number;
   totalMessages: number;
+  /** Présent seulement avec un RAG : ce qu'il a remonté et ce que MAR en a retenu après vérification. */
+  rag?: MARRagReport;
 }
 
 export const estimateTokens = (s: string): number => Math.ceil(new TextEncoder().encode(s).length / 4);
@@ -101,8 +136,8 @@ export function decodeMessage(sealed: string): MAROllamaMessage {
   return { role: r.role, content: r.content };
 }
 
-export class MAROllama {
-  public readonly store: MARContentStore;
+export class MAROllama<S extends MARStore = MARContentStore> {
+  public readonly store: S;
   public readonly agent: MARAgent;
   private readonly model: string;
   private readonly baseUrl: string;
@@ -112,21 +147,53 @@ export class MAROllama {
   private readonly timeoutMs: number;
   private readonly select: (h: readonly MAROllamaMessage[], b: number) => MAROllamaMessage[];
   private readonly doFetch: typeof fetch;
+  private readonly rag?: MAR_RAG_Interface;
+  private readonly recentMessages: number;
+  private readonly allowUnverifiedRag: boolean;
+  private readonly libraries: string[];
+  public readonly windowSize: number;
   private readonly busy = new Set<string>();
 
-  constructor(options: MAROllamaOptions) {
+  constructor(options: MAROllamaOptions<S>) {
     if (typeof options?.model !== 'string' || options.model.length === 0) throw new MAROllamaError('`model` est obligatoire');
     this.model = options.model;
     this.baseUrl = (options.baseUrl ?? 'http://localhost:11434').replace(/\/+$/, '');
-    this.budget = options.budgetTokens ?? 2000;
+    if (options.windowSize !== undefined && options.budgetTokens !== undefined && options.windowSize !== options.budgetTokens) {
+      throw new MAROllamaError('`windowSize` et `budgetTokens` désignent la même chose : donnez-en un seul');
+    }
+    this.budget = options.windowSize ?? options.budgetTokens ?? MAR_DEFAULT_WINDOW;
     if (!Number.isSafeInteger(this.budget) || this.budget <= 0) throw new MAROllamaError('`budgetTokens` doit être un entier positif');
+    this.windowSize = this.budget;
     this.system = options.system;
-    this.ollamaOptions = options.ollamaOptions ?? {};
+    const explicit = options.windowSize !== undefined;
+    if (explicit) {
+      try { assertWindowSize(options.windowSize); } catch (err) { throw new MAROllamaError((err as MARRagError).message); }
+      for (const w of checkWindowSize(options.windowSize!, options.hardware).warnings) (options.onWarning ?? ((m) => console.warn(`[MAR] ${m}`)))(w);
+    }
+    this.ollamaOptions = { ...(options.ollamaOptions ?? {}) };
+    if (explicit && this.ollamaOptions.num_ctx === undefined) this.ollamaOptions.num_ctx = this.budget + (options.replyReserveTokens ?? 1024);
+    this.rag = options.rag;
+    this.recentMessages = options.recentMessages ?? 2;
+    if (!Number.isSafeInteger(this.recentMessages) || this.recentMessages < 0) throw new MAROllamaError('`recentMessages` doit être un entier positif ou nul');
+    this.allowUnverifiedRag = options.allowUnverifiedRag ?? false;
+    this.libraries = [...(options.libraries ?? [])];
     this.timeoutMs = options.timeoutMs ?? 120_000;
     this.select = options.select ?? selectRecentWithinBudget;
     this.doFetch = options.fetch ?? fetch;
-    this.store = options.store ?? new MARContentStore();
-    this.agent = new MARAgent({ onSeal: this.store.onSeal });
+    this.store = options.store ?? (new MARContentStore() as unknown as S);
+    this.agent = options.agent ?? new MARAgent({ onSeal: this.store.onSeal });
+  }
+
+  /**
+   * Ingère un fichier (TXT, MD, PDF basique) dans une bibliothèque que cet agent pourra citer, via le RAG.
+   * Sans RAG branché, les documents sont scellés mais pas envoyés au modèle.
+   */
+  public async ingestFile(filePath: string, options: { library?: string; chunkTokens?: number; force?: boolean } = {}): Promise<MARIngestResult> {
+    const library = options.library ?? MAR_DEFAULT_LIBRARY;
+    const ingester = new MARDocumentIngester({ store: this.store, library, chunkTokens: options.chunkTokens, agent: this.agent });
+    const result = await ingester.ingestFile(filePath, { force: options.force });
+    if (!this.libraries.includes(library)) this.libraries.push(library);
+    return result;
   }
 
   /** Historique de l'onglet, relu et revérifié (chaîne et racines Merkle), rôles compris. Lève si le store est altéré. */
@@ -141,13 +208,29 @@ export class MAROllama {
     if (this.busy.has(tabId)) throw new MAROllamaError(`un tour est déjà en cours sur l'onglet ${tabId}`);
     this.busy.add(tabId);
     try {
-      // Reprise : l'agent n'a pas encore l'onglet, mais le store (importé du disque) oui.
-      if (this.agent.getHead(tabId) === null) {
-        const head = this.store.headOf(tabId);
-        if (head) this.agent.restoreTab(tabId, head, this.store.lookup);
+      // Reprise : l'agent est resynchronisé sur la tête du store, dont la chaîne vient d'être vérifiée.
+      marSyncTab(this.agent, this.store, tabId);
+      let ragReport: MAROllamaTurn['rag'];
+      let history: MAROllamaMessage[];
+      let context: MAROllamaMessage[];
+      if (this.rag) {
+        // Chemin RAG : on ne relit que les derniers lots + ceux que le RAG désigne (plus de relecture complète à chaque tour).
+        let built;
+        try {
+          built = await marBuildContext({
+            store: this.store, tabId, userText, windowSize: this.budget, rag: this.rag, recentMessages: this.recentMessages,
+            allowUnverified: this.allowUnverifiedRag, libraries: this.libraries
+          });
+        } catch (err) {
+          throw new MAROllamaError((err as Error).message);
+        }
+        context = built.messages;
+        history = [];
+        ragReport = built.rag;
+      } else {
+        history = this.history(tabId);
+        context = this.select(history, this.budget);
       }
-      const history = this.history(tabId);
-      const context = this.select(history, this.budget);
       const messages = [
         ...(this.system ? [{ role: 'system', content: this.system }] : []),
         ...context,
@@ -167,11 +250,13 @@ export class MAROllama {
           promptTokens: reply.promptTokens,
           completionTokens: reply.completionTokens,
           contextMessages: context.length,
-          totalMessages: history.length
+          // avec un RAG l'historique n'est pas relu en entier : estimation à 2 messages par échange (ce que scelle cet adaptateur)
+          totalMessages: this.rag ? ((this.store.headOf(tabId)?.depth ?? -1) + 1) * 2 : history.length,
+          ...(ragReport ? { rag: ragReport } : {})
         };
       } catch (err) {
         this.agent.closeTab(tabId, { discardPending: true });
-        if (headBefore) this.agent.restoreTab(tabId, headBefore, this.store.lookup);
+        if (headBefore) this.agent.restoreTab(tabId, headBefore); // tête déjà vérifiée au début du tour
         throw err;
       }
     } finally {

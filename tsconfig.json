@@ -17,6 +17,7 @@
     "tests",
     "examples",
     "bench",
-"app"
+    "app",
+    "plugins"
   ]
 }

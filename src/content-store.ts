@@ -2,53 +2,11 @@
  * Content store de MAR : le CONTENU scellé que les checkpoints ne contiennent pas.
  * Un checkpoint est une preuve ; ce module garde le texte qu'elle désigne.
  */
-import { marHash, marMerkleRoot, marVerifyChain, marVerifyCheckpoint, marVerifyLink, type MARCheckpoint } from './mar-core.js';
+import { marVerifyChain, marVerifyLink, type MARCheckpoint } from './mar-core.js';
+import { ContentStoreError, freezeCheckpoint, freezeMessages, rootOf, parentKeyOf, type MARStore } from './store.js';
 import type { MARSnapshotState } from './mar-storage.js';
 
-export class ContentStoreError extends Error {
-  readonly code = 'corrupt-store' as const;
-  constructor(message: string) {
-    super(`[MAR-Store] ${message}`);
-    this.name = 'ContentStoreError';
-  }
-}
-
-/**
- * Copie indépendante et gelée d'un checkpoint. Seuls les champs du protocole sont gardés, et la copie doit être valide.
- * Modifier l'objet d'origine après coup, ou la copie rendue, ne change donc pas l'identité stockée.
- */
-function freezeCheckpoint(input: unknown): MARCheckpoint {
-  if (typeof input !== 'object' || input === null) throw new ContentStoreError('checkpoint invalide');
-  const c = input as Record<string, unknown>;
-  const copy: MARCheckpoint = {
-    sessionId: c.sessionId as string,
-    depth: c.depth as number,
-    parentHash: c.parentHash as string | null,
-    merkleRoot: c.merkleRoot as string,
-    summary: c.summary as string,
-    hash: c.hash as string
-  };
-  if (c.parentSessionHash !== undefined) copy.parentSessionHash = c.parentSessionHash as string;
-  if (!marVerifyCheckpoint(copy)) throw new ContentStoreError(`checkpoint ${String(c.hash)} invalide ou altéré`);
-  return Object.freeze(copy);
-}
-
-/** Copie gelée d'un lot de messages. Refuse tout ce qui n'est pas un tableau de chaînes. */
-function freezeMessages(messages: unknown): readonly string[] {
-  if (!Array.isArray(messages) || messages.some((m) => typeof m !== 'string')) {
-    throw new ContentStoreError('contenu scellé invalide : tableau de chaînes attendu');
-  }
-  return Object.freeze([...messages] as string[]);
-}
-
-/** Racine de Merkle d'un lot de messages. Un message non encodable (surrogate isolé) est refusé. */
-function rootOf(messages: readonly string[]): string {
-  try {
-    return marMerkleRoot(messages.map((m) => marHash(m)));
-  } catch (err) {
-    throw new ContentStoreError(`contenu scellé invalide : ${(err as Error).message}`);
-  }
-}
+export { ContentStoreError };
 
 // ---------------------------------------------------------------------------------------------
 // Content store : le CONTENU que les checkpoints ne contiennent pas
@@ -60,7 +18,7 @@ function rootOf(messages: readonly string[]): string {
  * Chaque entrée est validée avant adoption et gardée sous forme gelée. `fullHistory` revérifie la chaîne
  * ET la racine Merkle de chaque lot : un store altéré est détecté.
  */
-export class MARContentStore {
+export class MARContentStore implements MARStore {
   private sealed = new Map<string, readonly string[]>();
   private checkpoints = new Map<string, MARCheckpoint>();
   private heads = new Map<string, string>();
@@ -75,7 +33,7 @@ export class MARContentStore {
     if (rootOf(msgs) !== copy.merkleRoot) {
       throw new ContentStoreError(`contenu ne correspondant pas à la preuve du checkpoint ${copy.hash}`);
     }
-    const key = copy.parentHash ?? copy.parentSessionHash ?? null;
+    const key = parentKeyOf(copy);
     if (key !== null) {
       const parent = this.checkpoints.get(key);
       if (parent === undefined || !marVerifyLink(copy, parent)) {
@@ -167,6 +125,17 @@ export class MARContentStore {
     this.checkpoints = cps;
     this.sealed = sealed;
     this.heads = heads;
+  }
+
+  /** Tête de l'onglet après vérification de toute sa chaîne (O(d) : le store est en mémoire). Lève si corrompue. */
+  public verifiedHead(tabId: string): MARCheckpoint | undefined {
+    const head = this.headOf(tabId);
+    if (head && !marVerifyChain(head, this.lookup)) throw new ContentStoreError(`chaîne corrompue pour ${tabId}`);
+    return head;
+  }
+
+  public tabs(): string[] {
+    return [...this.heads.keys()];
   }
 
   /**

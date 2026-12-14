@@ -37,7 +37,7 @@ function fakeOllama() {
 }
 
 async function boot(dataDir: string, ollamaUrl: string) {
-  const app = await createApp({ dataDir, ollamaUrl, budgetTokens: 2000, maxModelBytes: 1 << 20 });
+  const app = await createApp({ dataDir, ollamaUrl, windowSize: 4000, maxModelBytes: 1 << 20 });
   return { app, url: await listen(app) };
 }
 const post = (url: string, body: unknown, headers: Record<string, string> = H) =>
@@ -73,7 +73,7 @@ test('app : fichier de sessions altéré => démarrage refusé, jamais d\'état 
   const f = path.join(dir, 'sessions.json');
   await fs.writeFile(f, (await fs.readFile(f, 'utf8')).replace('secret', 'SECRET'));
   await fs.rm(f + '.bak', { force: true });
-  try { await assert.rejects(createApp({ dataDir: dir, ollamaUrl: ollama, budgetTokens: 2000, maxModelBytes: 1 << 20 })); }
+  try { await assert.rejects(createApp({ dataDir: dir, ollamaUrl: ollama, windowSize: 4000, maxModelBytes: 1 << 20 })); }
   finally { fo.server.close(); await fs.rm(dir, { recursive: true }); }
 });
 
@@ -182,4 +182,96 @@ test('app : export .mar, vérification verte, puis rouge à la moindre altérati
     assert.equal((await verify('pas du json')).ok, false);
     assert.equal((await fetch(`${url}/api/verify`, { method: 'POST', body: 'x' })).status, 403); // sans en-tête
   } finally { app.close(); fo.server.close(); await fs.rm(dir, { recursive: true }); }
+});
+
+test('app : curseur de fenêtre (validation, avertissement, transmission) et RAG branché', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-'));
+  const fo = fakeOllama(); const ollama = await listen(fo.server);
+  const { ExampleKeywordRag } = await import('../plugins/example-rag.js');
+  const app = await createApp({ dataDir: dir, ollamaUrl: ollama, windowSize: 4000, maxModelBytes: 1 << 20, rag: new ExampleKeywordRag() });
+  const url = await listen(app);
+  try {
+    const st = await (await fetch(`${url}/api/status`)).json() as { windowSize: number; rag: boolean };
+    assert.equal(st.windowSize, 4000); assert.equal(st.rag, true);
+    assert.equal((await fetch(`${url}/api/window-check?size=50`)).status, 400);
+    const chk = await (await fetch(`${url}/api/window-check?size=100000000`)).json().catch(() => null);
+    assert.equal(chk.error !== undefined, true); // au-delà du maximum
+    const ok = await (await fetch(`${url}/api/window-check?size=4000`)).json() as { windowSize: number; warnings: string[] };
+    assert.equal(ok.windowSize, 4000);
+
+    assert.equal((await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'x', windowSize: 3 })).status, 400);
+    await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'Mon code de coffre est 4242' });
+    await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'cuisine' });
+    await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'pâtes' });
+    const t = await (await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'rappelle mon code de coffre', windowSize: 8000 })).json() as { windowSize: number; rag?: { verified: number; rejected: unknown[] }; warnings: string[] };
+    assert.equal(t.windowSize, 8000);
+    assert.ok((t.rag?.verified ?? 0) >= 1); assert.equal(t.rag?.rejected.length, 0);
+    const sent = fo.seen.chat[fo.seen.chat.length - 1];
+    assert.ok(sent.some((m) => m.content === 'Mon code de coffre est 4242'));
+  } finally { app.close(); fo.server.close(); await fs.rm(dir, { recursive: true }); }
+});
+
+test('app : Mémoire — export .mar (une session, puis tout), import sur une autre machine, altération refusée, fusion sans doublon', async () => {
+  const dirA = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-')); const dirB = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-'));
+  const fo = fakeOllama(); const ollama = await listen(fo.server);
+  const A = await boot(dirA, ollama); const B = await boot(dirB, ollama);
+  try {
+    for (const s of ['s1', 's2', 's3']) for (let i = 0; i < 3; i++) await post(`${A.url}/api/chat`, { session: s, model: 'fake', message: `${s} message ${i}` });
+    const scan = await (await fetch(`${A.url}/api/memory/scan?all=1`)).json() as { sessions: number; messages: number; media: number };
+    assert.deepEqual([scan.sessions, scan.messages, scan.media], [3, 18, 0]);
+    const one = await fetch(`${A.url}/api/memory/export?session=s1`);
+    assert.match(one.headers.get('content-disposition')!, /filename="assistant-\d{4}-\d{2}-\d{2}\.mar"/);
+    const all = Buffer.from(await (await fetch(`${A.url}/api/memory/export?all=1`)).arrayBuffer());
+    assert.equal(all.subarray(0, 2).toString(), 'PK');
+    assert.equal((await fetch(`${A.url}/api/memory/export?session=nope`)).status, 404);
+    const verify = async (b: Buffer) => (await (await fetch(`${A.url}/api/verify`, { method: 'POST', headers: H, body: new Uint8Array(b) })).json()) as { ok: boolean; messages?: number };
+    assert.deepEqual(await verify(all).then((v) => [v.ok, v.messages]), [true, 18]);
+    const bad = Buffer.from(all); bad[bad.length >> 1] ^= 1;
+    assert.equal((await verify(bad)).ok, false);
+
+    const imp = (b: Buffer, q = '') => fetch(`${B.url}/api/memory/import${q}`, { method: 'POST', headers: H, body: new Uint8Array(b) });
+    assert.equal((await imp(bad)).status, 422);
+    assert.equal((await fetch(`${B.url}/api/memory/import`, { method: 'POST', body: new Uint8Array(all) })).status, 403); // en-tête requis
+    const ok = await (await imp(all)).json() as { imported: number; messagesAdded: number };
+    assert.deepEqual([ok.imported, ok.messagesAdded], [3, 18]);
+    const list = await (await fetch(`${B.url}/api/sessions`)).json() as { sessions: { id: string }[] };
+    assert.deepEqual(list.sessions.map((s) => s.id).sort(), ['s1', 's2', 's3']);
+    const h = await (await fetch(`${B.url}/api/sessions/s2`)).json() as { verified: boolean; messages: unknown[] };
+    assert.equal(h.verified, true); assert.equal(h.messages.length, 6);
+    const again = await (await imp(all)).json() as { imported: number; messagesAdded: number };
+    assert.deepEqual([again.imported, again.messagesAdded], [0, 0]);
+    // la mémoire importée survit au redémarrage de l'app B
+    B.app.close();
+    const B2 = await boot(dirB, ollama);
+    assert.equal(((await (await fetch(`${B2.url}/api/sessions`)).json()) as { sessions: unknown[] }).sessions.length, 3);
+    B2.app.close();
+  } finally { A.app.close(); B.app.close(); fo.server.close(); await fs.rm(dirA, { recursive: true }); await fs.rm(dirB, { recursive: true }); }
+});
+
+test('app : onglet Proxy — démarrer, utiliser avec un client OpenAI, partager la mémoire avec l\'app, arrêter', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-'));
+  const seen: unknown[] = [];
+  const upstream = http.createServer((req, res) => {
+    const chunks: Buffer[] = []; req.on('data', (c) => chunks.push(c));
+    req.on('end', () => { seen.push(JSON.parse(Buffer.concat(chunks).toString())); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: 'via proxy' }, finish_reason: 'stop' }] })); });
+  });
+  const up = await listen(upstream);
+  const app = await createApp({ dataDir: dir, ollamaUrl: up.replace(/\/$/, ''), windowSize: 4000, maxModelBytes: 1 << 20, proxyPort: 0 });
+  const url = await listen(app);
+  try {
+    const st = await (await fetch(`${url}/api/proxy`)).json() as { active: boolean; upstream: string };
+    assert.equal(st.active, false); assert.equal(st.upstream, `${up}/v1`);
+    assert.equal((await fetch(`${url}/api/proxy/start`, { method: 'POST' })).status, 403); // en-tête requis
+    const started = await (await fetch(`${url}/api/proxy/start`, { method: 'POST', headers: H })).json() as { active: boolean; url: string };
+    assert.equal(started.active, true); assert.match(started.url, /^http:\/\/127\.0\.0\.1:\d+\/v1$/);
+    const r = await fetch(`${started.url}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'm', messages: [{ role: 'user', content: 'Bonjour proxy' }] }) });
+    assert.equal(((await r.json()) as { choices: { message: { content: string } }[] }).choices[0].message.content, 'via proxy');
+    await new Promise((r2) => setTimeout(r2, 50));
+    const list = await (await fetch(`${url}/api/sessions`)).json() as { sessions: { id: string; title: string }[] };
+    assert.deepEqual(list.sessions.map((s) => [s.id, s.title]), [['default', 'Bonjour proxy']]);
+    assert.equal(((await (await fetch(`${url}/api/proxy`)).json()) as { active: boolean }).active, true);
+    await fetch(`${url}/api/proxy/stop`, { method: 'POST', headers: H });
+    assert.equal(((await (await fetch(`${url}/api/proxy`)).json()) as { active: boolean }).active, false);
+    await assert.rejects(() => fetch(`${started.url}/models`));
+  } finally { app.close(); upstream.close(); await fs.rm(dir, { recursive: true }); }
 });
