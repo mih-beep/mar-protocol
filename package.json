@@ -1,6 +1,6 @@
 {
   "name": "mar-protocol",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "MAR (Memory Absolute Recall) : couche mémoire vérifiable pour l'IA locale : store disque, ingestion, RAG SQLite, proxy compatible OpenAI, fichier .mar portable.",
   "license": "AGPL-3.0-only OR LicenseRef-SCEAU-Commercial",
   "repository": {
