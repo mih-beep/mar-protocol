@@ -33,13 +33,18 @@
  * Sécurité : écoute 127.0.0.1 ; refuse les en-têtes Host étrangers (DNS rebinding) et tout corps qui n'est pas du JSON
  * déclaré `application/json` ; ne répond à un pré-vol CORS que pour les origines de `allowedOrigins` (aucune par défaut).
  * Si vous configurez `apiKey`, tout processus local peut dépenser cette clé : ajoutez `accessToken`. Aucune clé n'est journalisée.
- * Limites assumées : API « chat completions » seulement (ni l'API Anthropic native, ni « responses ») ; pas de TLS (HTTP local).
+ * API Anthropic native (/v1/messages) et Gemini native (:generateContent) : voir `upstreams` et src/dialects.ts ; chaque dialecte suit les mêmes règles
+ * (seul `messages`/`contents` est remplacé, tour courant intact, flux relayé sans tampon, seule la réponse finale en texte est scellée).
+ * Limites assumées : pas l'API « responses » d'OpenAI ; pas de TLS (HTTP local) ; Anthropic et Gemini non validés contre les vrais services
+ * (testés contre des faux amonts qui imitent leurs formats).
  */
 import * as http from 'node:http';
 import * as crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { MARAgent } from './adapters/mar-agent.js';
-import { marSyncTab, type MARStore } from './store.js';
+import { marSyncTab, parentKeyOf, type MARStore } from './store.js';
+import { MAR_DIALECTS, type MARDialect, type MARDialectId, type MARTurnPlan, type MARStreamResult } from './dialects.js';
+import { marRedactBinary, type MARTurnLog, type MARTurnContextMessage } from './turnlog.js';
 import { assertWindowSize, checkWindowSize, marBuildContext, MAR_DEFAULT_WINDOW, type MARHardware, type MARRagReport, type MARStablePrefixOptions, type MAR_RAG_Interface } from './rag.js';
 import type { MARCheckpoint } from './mar-core.js';
 
@@ -50,8 +55,20 @@ export interface MARProxySessionConfig {
 
 export interface MAROpenAIProxyOptions {
   store: MARStore;
-  /** Base de l'API amont, sans slash final (ex. https://api.openai.com/v1, http://localhost:11434/v1). */
-  upstreamUrl: string;
+  /** Base de l'API amont de type OpenAI, sans slash final (ex. https://api.openai.com/v1, http://localhost:11434/v1). Facultatif si `upstreams` en donne une autre. */
+  upstreamUrl?: string;
+  /**
+   * APIs natives, servies en plus de la route OpenAI (une mémoire, trois langages) :
+   *  - `anthropic` : POST /v1/messages (par défaut https://api.anthropic.com) ; `cacheControl` (défaut : oui) pose cache_control sur le préfixe stable ;
+   *  - `gemini` : POST /v1beta/models/<modèle>:generateContent et :streamGenerateContent (par défaut https://generativelanguage.googleapis.com).
+   * `apiKey` : clé envoyée à cet amont (remplace celle du client). Obligatoire pour chaque amont dès que `accessToken` est défini.
+   */
+  upstreams?: {
+    anthropic?: { url?: string; apiKey?: string; cacheControl?: boolean };
+    gemini?: { url?: string; apiKey?: string };
+  };
+  /** Journal des tours (Glass Box) : entrée effective et sortie de chaque tour, chaînées. Voir src/turnlog.ts et src/audit.ts. */
+  turnLog?: MARTurnLog;
   /** Clé envoyée à l'amont. Sans elle, l'en-tête Authorization du client est transmis tel quel. */
   apiKey?: string;
   /** Jeton exigé des clients (Authorization: Bearer ...). Recommandé dès que `apiKey` est défini. Exige `apiKey`. */
@@ -107,51 +124,22 @@ export interface MARProxyEvent {
   status?: number;
 }
 
-type Msg = Record<string, unknown> & { role: string };
+
 
 const SESSION_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const FORWARD = ['authorization', 'openai-organization', 'openai-project', 'openai-beta', 'accept', 'anthropic-version', 'anthropic-beta', 'http-referer', 'x-title'];
+const FORWARD: Record<MARDialectId, string[]> = {
+  openai: ['authorization', 'openai-organization', 'openai-project', 'openai-beta', 'accept', 'http-referer', 'x-title'],
+  anthropic: ['x-api-key', 'authorization', 'anthropic-version', 'anthropic-beta', 'accept'],
+  gemini: ['x-goog-api-key', 'x-goog-user-project', 'accept']
+};
 const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-length', 'content-encoding', 'upgrade', 'te', 'trailer', 'proxy-authenticate', 'proxy-authorization', 'set-cookie']);
-const IMAGE_TOKENS = 800; // estimation forfaitaire d'un bloc non textuel, pour réserver de la place dans la fenêtre
-const tok = (s: string): number => Math.ceil(Buffer.byteLength(s, 'utf8') / 4);
+const DEFAULT_BASE = { anthropic: 'https://api.anthropic.com', gemini: 'https://generativelanguage.googleapis.com' };
+const GEMINI_CHAT = /^\/(v1beta|v1alpha|v1)\/models\/([A-Za-z0-9._-]+):(generateContent|streamGenerateContent)$/;
 
 class HttpError extends Error {
   constructor(public readonly status: number, message: string, public readonly code = 'mar_error') {
     super(message);
   }
-}
-
-/** Texte d'un contenu OpenAI (chaîne, ou tableau de blocs) et types des blocs non textuels. */
-function contentParts(content: unknown): { text: string; other: string[]; valid: boolean } {
-  if (typeof content === 'string') return { text: content, other: [], valid: true };
-  if (!Array.isArray(content)) return { text: '', other: [], valid: content === null || content === undefined };
-  const texts: string[] = [];
-  const other: string[] = [];
-  for (const p of content) {
-    const part = p as { type?: unknown; text?: unknown };
-    if (part?.type === 'text' && typeof part.text === 'string') texts.push(part.text);
-    else other.push(typeof part?.type === 'string' ? part.type : 'inconnu');
-  }
-  return { text: texts.join('\n'), other, valid: true };
-}
-
-function msgTokens(m: Msg): number {
-  const c = contentParts(m.content);
-  let n = tok(c.text) + c.other.length * IMAGE_TOKENS + 4;
-  for (const k of ['tool_calls', 'function_call']) if (m[k] !== undefined) n += tok(JSON.stringify(m[k]));
-  return n;
-}
-
-/** Marque le message comme fin de préfixe cacheable (bloc de contenu avec `cache_control`). */
-function withCacheControl(m: Msg): Msg {
-  const mark = { type: 'ephemeral' };
-  if (typeof m.content === 'string') return { ...m, content: [{ type: 'text', text: m.content, cache_control: mark }] };
-  if (Array.isArray(m.content) && m.content.length > 0) {
-    const parts = m.content.slice();
-    parts[parts.length - 1] = { ...(parts[parts.length - 1] as object), cache_control: mark };
-    return { ...m, content: parts };
-  }
-  return m;
 }
 
 function writeChunk(res: http.ServerResponse, chunk: Uint8Array): Promise<void> {
@@ -163,6 +151,10 @@ function writeChunk(res: http.ServerResponse, chunk: Uint8Array): Promise<void> 
     res.once('close', done);
   });
 }
+
+/** Où et comment parler à l'amont pour une requête. */
+interface Target { dialect: MARDialectId; url: string; headers: (contentType?: string) => Record<string, string> }
+interface ChatRoute { dialect: MARDialect; target: Target; stream?: boolean }
 
 export class MAROpenAIProxy {
   public readonly server: http.Server;
@@ -178,8 +170,14 @@ export class MAROpenAIProxy {
 
   constructor(options: MAROpenAIProxyOptions) {
     this.o = options;
-    if (!/^https?:\/\//.test(options.upstreamUrl)) throw new Error('[MAR-Proxy] upstreamUrl doit commencer par http:// ou https://');
-    if (options.accessToken !== undefined && options.apiKey === undefined) throw new Error('[MAR-Proxy] accessToken exige apiKey (sinon le client enverrait deux clés dans le même en-tête)');
+    const up = options.upstreams ?? {};
+    if (options.upstreamUrl === undefined && up.anthropic === undefined && up.gemini === undefined) throw new Error('[MAR-Proxy] au moins un amont est requis (upstreamUrl, upstreams.anthropic ou upstreams.gemini)');
+    if (options.upstreamUrl !== undefined && !/^https?:\/\//.test(options.upstreamUrl)) throw new Error('[MAR-Proxy] upstreamUrl doit commencer par http:// ou https://');
+    for (const [k, v] of Object.entries(up)) if (v?.url !== undefined && !/^https?:\/\//.test(v.url)) throw new Error(`[MAR-Proxy] upstreams.${k}.url doit commencer par http:// ou https://`);
+    if (options.accessToken !== undefined) {
+      const missing = [options.upstreamUrl !== undefined && options.apiKey === undefined ? 'apiKey' : '', up.anthropic && up.anthropic.apiKey === undefined ? 'upstreams.anthropic.apiKey' : '', up.gemini && up.gemini.apiKey === undefined ? 'upstreams.gemini.apiKey' : ''].filter(Boolean);
+      if (missing.length) throw new Error(`[MAR-Proxy] accessToken exige une clé pour chaque amont (manque : ${missing.join(', ')}) : sinon le client enverrait deux clés dans le même en-tête`);
+    }
     if (options.accessToken !== undefined && options.accessToken.length < 16) throw new Error('[MAR-Proxy] accessToken : 16 caractères minimum');
     if (options.allowedOrigins?.includes('*') && options.accessToken === undefined) throw new Error("[MAR-Proxy] allowedOrigins '*' exige accessToken (sinon n'importe quelle page web pourrait utiliser le proxy)");
     this.windowSize = assertWindowSize(options.windowSize ?? MAR_DEFAULT_WINDOW);
@@ -231,15 +229,37 @@ export class MAROpenAIProxy {
     return Buffer.concat(chunks);
   }
 
-  private upstreamHeaders(req: http.IncomingMessage, contentType: string | undefined = 'application/json'): Record<string, string> {
-    const h: Record<string, string> = {};
-    if (contentType !== undefined) h['content-type'] = contentType;
-    for (const name of FORWARD) {
-      const v = req.headers[name];
-      if (typeof v === 'string') h[name] = v;
+  /** Amont d'un dialecte : URL de base et en-têtes. 404 si ce dialecte n'est pas configuré. */
+  private target(id: MARDialectId, upstreamPath: string, req: http.IncomingMessage, url: URL): Target {
+    const forward = (h: Record<string, string>): void => { for (const name of FORWARD[id]) { const v = req.headers[name]; if (typeof v === 'string') h[name] = v; } };
+    if (id === 'openai') {
+      if (this.o.upstreamUrl === undefined) throw new HttpError(404, "l'API OpenAI n'est pas configurée sur ce proxy", 'provider_not_configured');
+      return {
+        dialect: id, url: this.o.upstreamUrl + upstreamPath.replace(/^\/v1(?=\/|$)/, '') + url.search,
+        headers: (ct) => { const h: Record<string, string> = {}; if (ct !== undefined) h['content-type'] = ct; forward(h); if (this.o.apiKey !== undefined) h.authorization = `Bearer ${this.o.apiKey}`; return h; }
+      };
     }
-    if (this.o.apiKey !== undefined) h.authorization = `Bearer ${this.o.apiKey}`; // la clé configurée remplace celle du client
-    return h;
+    const cfg = this.o.upstreams?.[id];
+    if (cfg === undefined) throw new HttpError(404, `l'API ${id} n'est pas configurée sur ce proxy`, 'provider_not_configured');
+    const base = (cfg.url ?? DEFAULT_BASE[id]).replace(/\/+$/, '').replace(/\/v1(beta|alpha)?$/, '');
+    if (id === 'anthropic') {
+      return {
+        dialect: id, url: base + upstreamPath + url.search,
+        headers: (ct) => {
+          const h: Record<string, string> = {}; if (ct !== undefined) h['content-type'] = ct; forward(h);
+          if (cfg.apiKey !== undefined) { delete h.authorization; h['x-api-key'] = cfg.apiKey; }
+          if (h['anthropic-version'] === undefined) h['anthropic-version'] = '2023-06-01';
+          return h;
+        }
+      };
+    }
+    const q = new URLSearchParams(url.search);
+    if (cfg.apiKey !== undefined) q.delete('key'); // la clé configurée remplace celle du client, y compris dans l'URL
+    const qs = q.toString();
+    return {
+      dialect: id, url: base + upstreamPath + (qs ? '?' + qs : ''),
+      headers: (ct) => { const h: Record<string, string> = {}; if (ct !== undefined) h['content-type'] = ct; forward(h); if (cfg.apiKey !== undefined) h['x-goog-api-key'] = cfg.apiKey; return h; }
+    };
   }
 
   /** En-têtes de la réponse amont, relayés tels quels (sauf ceux qui n'ont de sens que sur la connexion amont). */
@@ -249,12 +269,15 @@ export class MAROpenAIProxy {
     return h;
   }
 
-  private authorized(req: http.IncomingMessage): boolean {
+  /** Le jeton d'accès peut arriver comme chaque famille de clients envoie sa clé : Authorization, x-api-key, x-goog-api-key, ?key=. */
+  private authorized(req: http.IncomingMessage, url: URL): boolean {
     if (this.o.accessToken === undefined) return true;
-    const given = /^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''))?.[1] ?? '';
-    const a = crypto.createHash('sha256').update(given).digest();
+    const given = [/^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''))?.[1], req.headers['x-api-key'], req.headers['x-goog-api-key'], url.searchParams.get('key')]
+      .filter((x): x is string => typeof x === 'string' && x !== '');
     const b = crypto.createHash('sha256').update(this.o.accessToken).digest();
-    return crypto.timingSafeEqual(a, b);
+    let ok = false;
+    for (const g of given) ok = crypto.timingSafeEqual(crypto.createHash('sha256').update(g).digest(), b) || ok;
+    return ok;
   }
 
   private settings(session: string, windowHeader: string | undefined): { windowSize: number; libraries: string[] } {
@@ -293,21 +316,29 @@ export class MAROpenAIProxy {
         if (!corsOk) throw new HttpError(403, 'origine refusée', 'forbidden_origin');
         res.writeHead(204, {
           'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
-          'access-control-allow-headers': String(req.headers['access-control-request-headers'] ?? 'authorization, content-type'),
+          'access-control-allow-headers': String(req.headers['access-control-request-headers'] ?? 'authorization, content-type, x-api-key, x-goog-api-key, anthropic-version'),
           'access-control-max-age': '600'
         });
         return void res.end();
       }
-      if (!this.authorized(req)) throw new HttpError(401, 'jeton d\'accès invalide', 'invalid_access_token');
       const url = new URL(req.url ?? '/', 'http://x');
+      if (!this.authorized(req, url)) throw new HttpError(401, 'jeton d\'accès invalide', 'invalid_access_token');
       let path = url.pathname;
       let pathSession: string | undefined;
       const sm = /^\/s\/([A-Za-z0-9_-]{1,64})(?=\/)/.exec(path);
       if (sm) { pathSession = sm[1]; path = path.slice(sm[0].length); }
       const versioned = /^\/v1(\/|$)/.test(path);
       const route = path.replace(/^\/v1(?=\/|$)/, '');
-      if (req.method === 'POST' && route === '/chat/completions') return await this.chat(req, res, pathSession, url.search);
-      if (versioned && route !== '') return await this.relay(req, res, route + url.search);
+      // Gemini (chemins avec « : », /v1beta)
+      const g = GEMINI_CHAT.exec(path);
+      if (req.method === 'POST' && g) return await this.chat(req, res, pathSession, url, { dialect: MAR_DIALECTS.gemini, target: this.target('gemini', path, req, url), stream: g[3] === 'streamGenerateContent' });
+      if (/^\/(v1beta|v1alpha)(\/|$)/.test(path) || /^\/v1\/models\/[^/]*:/.test(path)) return await this.relay(req, res, this.target('gemini', path, req, url));
+      // Anthropic
+      if (req.method === 'POST' && versioned && route === '/messages') return await this.chat(req, res, pathSession, url, { dialect: MAR_DIALECTS.anthropic, target: this.target('anthropic', '/v1/messages', req, url) });
+      if (versioned && /^\/messages(\/|$)/.test(route)) return await this.relay(req, res, this.target('anthropic', '/v1' + route, req, url));
+      // OpenAI
+      if (req.method === 'POST' && route === '/chat/completions' && (versioned || path === route)) return await this.chat(req, res, pathSession, url, { dialect: MAR_DIALECTS.openai, target: this.target('openai', '/chat/completions', req, url) });
+      if (versioned && route !== '') return await this.relay(req, res, this.target('openai', route, req, url));
       throw new HttpError(404, `route non prise en charge : ${req.method} ${path}`, 'not_found');
     } catch (err) {
       if (err instanceof HttpError) return this.fail(res, err.status, err.message, err.code);
@@ -315,29 +346,29 @@ export class MAROpenAIProxy {
     }
   }
 
-  /** Route que MAR n'interprète pas (modèles, embeddings, audio, images...) : relayée telle quelle, flux compris. */
-  private async relay(req: http.IncomingMessage, res: http.ServerResponse, suffix: string): Promise<void> {
+  /** Route que MAR n'interprète pas (modèles, embeddings, audio, images, comptage de tokens...) : relayée telle quelle, flux compris. */
+  private async relay(req: http.IncomingMessage, res: http.ServerResponse, target: Target): Promise<void> {
     const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
     const body = hasBody ? await this.readBody(req, this.o.maxRelayBytes ?? 64 * 2 ** 20) : undefined;
     const ac = new AbortController();
     res.on('close', () => { if (!res.writableEnded) ac.abort(); });
     let up: Response;
     try {
-      up = await this.doFetch(this.o.upstreamUrl + suffix, {
-        method: req.method, headers: this.upstreamHeaders(req, typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : undefined),
+      up = await this.doFetch(target.url, {
+        method: req.method, headers: target.headers(typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : undefined),
         body: body && body.length > 0 ? new Uint8Array(body) : undefined, signal: AbortSignal.any([ac.signal, AbortSignal.timeout(this.o.upstreamTimeoutMs ?? 600_000)])
       });
     } catch (err) {
       throw new HttpError(502, `API amont injoignable (${(err as Error).message})`, 'upstream_unreachable');
     }
-    this.o.onEvent?.({ type: 'relay', reason: suffix.split('?')[0], status: up.status });
+    this.o.onEvent?.({ type: 'relay', reason: new URL(target.url).pathname, status: up.status });
     res.writeHead(up.status, this.relayedHeaders(up));
     if (up.body === null) return void res.end();
     try { for await (const chunk of up.body as unknown as AsyncIterable<Uint8Array>) await writeChunk(res, chunk); } catch { /* client ou amont parti */ }
     res.end();
   }
 
-  private async chat(req: http.IncomingMessage, res: http.ServerResponse, pathSession: string | undefined, search: string): Promise<void> {
+  private async chat(req: http.IncomingMessage, res: http.ServerResponse, pathSession: string | undefined, url: URL, route: ChatRoute): Promise<void> {
     if (!/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) throw new HttpError(415, 'content-type application/json requis', 'unsupported_media_type');
     const raw = await this.readBody(req, this.o.maxBodyBytes ?? 8 * 2 ** 20);
     let body: Record<string, unknown>;
@@ -346,9 +377,10 @@ export class MAROpenAIProxy {
       if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new Error();
       body = v as Record<string, unknown>;
     } catch { throw new HttpError(400, 'JSON invalide', 'invalid_json'); }
-
-    const plan = this.analyze(body);
-    if ('reason' in plan) return await this.passthrough(req, res, raw, search, plan.reason);
+    const plan = route.dialect.id === 'anthropic' && !(Number.isSafeInteger(body.max_tokens) && (body.max_tokens as number) > 0)
+      ? { reason: "max_tokens absent : requête invalide, transmise telle quelle pour que l'amont réponde lui-même" }
+      : route.dialect.analyze(body, this.o.nonTextHistory ?? 'passthrough');
+    if ('reason' in plan) return await this.passthrough(req, res, raw, route, plan.reason);
 
     const sessionRaw = req.headers[this.sessionHeader];
     const session = pathSession ?? (typeof sessionRaw === 'string' && sessionRaw !== '' ? sessionRaw : this.defaultSession);
@@ -357,58 +389,28 @@ export class MAROpenAIProxy {
     if (this.busy.has(session)) throw new HttpError(409, `un tour est déjà en cours sur la session ${session}`, 'session_busy');
     this.busy.add(session);
     try {
-      await this.memoryTurn(req, res, body, plan, session, windowSize, libraries, search);
+      await this.memoryTurn(req, res, body, plan, route, session, windowSize, libraries);
     } finally {
       this.busy.delete(session);
     }
   }
 
-  /**
-   * Découpe la requête : messages système (en tête), tour courant (du dernier message `user` à la fin, transmis intact),
-   * et ce que MAR doit remplacer (l'historique entre les deux). Ou la raison pour laquelle MAR doit s'abstenir.
-   */
-  private analyze(body: Record<string, unknown>): { reason: string } | { systems: Msg[]; tail: Msg[]; userText: string; userAttachments: string[]; reserved: number } {
-    const msgs = body.messages;
-    if (!Array.isArray(msgs) || msgs.length === 0) return { reason: 'messages absents' };
-    if (msgs.some((m) => typeof m !== 'object' || m === null || typeof (m as Msg).role !== 'string')) return { reason: 'messages mal formés' };
-    if (body.n !== undefined && body.n !== 1) return { reason: 'n > 1 : plusieurs réponses, rien à sceller' };
-    const all = msgs as Msg[];
-    let u = -1;
-    for (let i = all.length - 1; i >= 0; i--) if (all[i].role === 'user') { u = i; break; }
-    if (u < 0) return { reason: 'aucun message utilisateur' };
-    const user = contentParts(all[u].content);
-    if (!user.valid || user.text.trim() === '') return { reason: 'message utilisateur sans texte' };
-
-    const systems: Msg[] = [];
-    for (const m of all.slice(0, u)) {
-      if (m.role === 'system' || m.role === 'developer') { systems.push(m); continue; }
-      if ((this.o.nonTextHistory ?? 'passthrough') === 'drop') continue;
-      const c = contentParts(m.content);
-      const plain = (m.role === 'user' || m.role === 'assistant') && c.valid && c.other.length === 0 && m.tool_calls === undefined && m.function_call === undefined;
-      if (!plain) return { reason: 'historique avec images ou appels d\'outils : transmis intact, sans mémoire' };
-    }
-    const tail = all.slice(u);
-    let reserved = systems.reduce((n, m) => n + msgTokens(m), 0) + tail.reduce((n, m) => n + msgTokens(m), 0);
-    for (const k of ['tools', 'functions', 'tool_choice', 'function_call', 'response_format']) if (body[k] !== undefined) reserved += tok(JSON.stringify(body[k]));
-    return { systems, tail, userText: user.text, userAttachments: [...new Set(user.other)], reserved };
-  }
-
   // --- sans mémoire ----------------------------------------------------------------------------------------------
-  private async passthrough(req: http.IncomingMessage, res: http.ServerResponse, raw: Buffer, search: string, reason: string): Promise<void> {
+  private async passthrough(req: http.IncomingMessage, res: http.ServerResponse, raw: Buffer, route: ChatRoute, reason: string): Promise<void> {
     this.o.onEvent?.({ type: 'passthrough', reason });
     const ac = new AbortController();
     res.on('close', () => { if (!res.writableEnded) ac.abort(); });
-    const up = await this.send(req, raw, ac.signal, search);
+    const up = await this.send(route.target, raw, ac.signal);
     res.writeHead(up.status, { ...this.relayedHeaders(up), 'x-mar-passthrough': reason.replace(/[^\x20-\x7e]/g, '?') });
     if (up.body === null) return void res.end();
     try { for await (const chunk of up.body as unknown as AsyncIterable<Uint8Array>) await writeChunk(res, chunk); } catch { /* client ou amont parti */ }
     res.end();
   }
 
-  private async send(req: http.IncomingMessage, body: string | Buffer, signal: AbortSignal, search: string): Promise<Response> {
+  private async send(target: Target, body: string | Buffer, signal: AbortSignal): Promise<Response> {
     try {
-      return await this.doFetch(this.o.upstreamUrl + '/chat/completions' + search, {
-        method: 'POST', headers: this.upstreamHeaders(req), body: typeof body === 'string' ? body : new Uint8Array(body),
+      return await this.doFetch(target.url, {
+        method: 'POST', headers: target.headers('application/json'), body: typeof body === 'string' ? body : new Uint8Array(body),
         signal: AbortSignal.any([signal, AbortSignal.timeout(this.o.upstreamTimeoutMs ?? 600_000)])
       });
     } catch (err) {
@@ -418,12 +420,12 @@ export class MAROpenAIProxy {
 
   // --- avec mémoire ----------------------------------------------------------------------------------------------
   private async memoryTurn(
-    req: http.IncomingMessage, res: http.ServerResponse, body: Record<string, unknown>,
-    plan: { systems: Msg[]; tail: Msg[]; userText: string; userAttachments: string[]; reserved: number },
-    session: string, windowSize: number, libraries: string[], search: string
+    req: http.IncomingMessage, res: http.ServerResponse, body: Record<string, unknown>, plan: MARTurnPlan, route: ChatRoute,
+    session: string, windowSize: number, libraries: string[]
   ): Promise<void> {
     const store = this.o.store;
-    const { systems, tail, userText } = plan;
+    const dialect = route.dialect;
+    const userText = plan.userText;
     const stablePrefix = this.o.promptCache === undefined ? true : this.o.promptCache;
 
     let built;
@@ -436,29 +438,44 @@ export class MAROpenAIProxy {
     } catch (err) {
       throw new HttpError(500, `mémoire MAR inutilisable : ${(err as Error).message}`, 'mar_integrity_error');
     }
+    // Anthropic et Gemini exigent que la conversation commence par l'utilisateur : un message d'assistant en tête de fenêtre est écarté.
+    let context = built.messages;
+    let stableCount = built.stableCount;
+    if (dialect.firstMustBeUser) while (context.length > 0 && context[0].role === 'assistant') { context = context.slice(1); if (stableCount > 0) stableCount--; }
+    const cacheControl = dialect.id === 'openai' ? this.o.cacheControl === true : dialect.id === 'anthropic' ? this.o.upstreams?.anthropic?.cacheControl !== false : false;
     // Ordre de la requête : [système][préfixe stable][partie variable : RAG, derniers échanges][tour courant du client, intact]
-    let outMessages: Msg[] = [...systems, ...built.messages.map((m) => ({ ...m })), ...tail];
-    if (this.o.cacheControl) {
-      const markAt = systems.length + built.stableCount - 1;
-      if (markAt >= 0) outMessages = outMessages.map((m, i) => (i === markAt ? withCacheControl(m) : m));
-    }
-    const upstreamBody = JSON.stringify({ ...body, messages: outMessages });
+    const upstreamBody = JSON.stringify(dialect.build(body, plan, context, stableCount, { cacheControl }));
 
     const ac = new AbortController();
     res.on('close', () => { if (!res.writableEnded) ac.abort(); }); // client parti : on ne scelle pas une réponse incomplète
-    const up = await this.send(req, upstreamBody, ac.signal, search);
+    const up = await this.send(route.target, upstreamBody, ac.signal);
     const info = {
-      session, contextMessages: built.messages.length, stableMessages: built.stableCount,
+      session, contextMessages: context.length, stableMessages: stableCount,
       rag: built.rag ? { returned: built.rag.returned, verified: built.rag.verified, unverified: built.rag.unverified, rejected: built.rag.rejected.length } : undefined
     };
     const marHeaders = (cp?: MARCheckpoint): Record<string, string> => ({
-      'x-mar-session': session, 'x-mar-sealed': String(cp !== undefined), 'x-mar-context-messages': String(built.messages.length),
-      'x-mar-stable-messages': String(built.stableCount),
+      'x-mar-session': session, 'x-mar-sealed': String(cp !== undefined), 'x-mar-context-messages': String(context.length),
+      'x-mar-stable-messages': String(stableCount),
       ...(cp ? { 'x-mar-checkpoint': cp.hash, 'x-mar-depth': String(cp.depth) } : {}),
       ...(built.rag ? { 'x-mar-rag': `verified=${built.rag.verified};rejected=${built.rag.rejected.length}` } : {})
     });
     // Ce qui est scellé : le texte de la question (avec la mention des pièces jointes, qui ne sont pas mémorisées) et la réponse finale.
     const sealedUser = plan.userAttachments.length > 0 ? `${userText}\n[pièce jointe non mémorisée : ${plan.userAttachments.join(', ')}]` : userText;
+    const headBefore = this.agent.getHead(session)?.hash ?? null;
+    const ragKept = built.rag ? built.rag.verified + built.rag.unverified : 0;
+    const journal = (result: { answer: string; toolCalls: unknown[] }, cp: MARCheckpoint | undefined): void => {
+      const log = this.o.turnLog;
+      if (!log) return;
+      try {
+        const ctx: MARTurnContextMessage[] = context.map((m, i) => ({ role: m.role, content: m.content, origin: i < stableCount ? 'stable' : i < stableCount + ragKept ? 'rag' : 'recent' }));
+        log.append({
+          session, ts: new Date().toISOString(), dialect: dialect.id, model: typeof body.model === 'string' ? body.model : (/models\/([^/:]+):/.exec(route.target.url)?.[1]),
+          parentHash: cp ? parentKeyOf(cp) : headBefore, checkpointHash: cp?.hash ?? null, question: sealedUser,
+          input: { system: marRedactBinary(plan.system), context: ctx, tail: marRedactBinary(plan.tail), windowSize, ...(info.rag ? { rag: info.rag } : {}) },
+          output: { text: result.answer, toolCalls: result.toolCalls.map((t) => marRedactBinary(t)) }
+        });
+      } catch (err) { (this.o.onWarning ?? ((m) => console.warn(`[MAR] ${m}`)))(`journal des tours : ${(err as Error).message}`); }
+    };
 
     if (!up.ok) { // erreur de l'amont : relayée telle quelle, rien n'est scellé
       res.writeHead(up.status, { ...this.relayedHeaders(up), ...marHeaders() });
@@ -467,57 +484,32 @@ export class MAROpenAIProxy {
       return;
     }
 
-    if (body.stream === true) {
+    const isStream = route.stream ?? body.stream === true;
+    if (isStream) {
       res.writeHead(200, { ...this.relayedHeaders(up), 'x-accel-buffering': 'no', ...marHeaders() });
       res.flushHeaders();
       res.socket?.setNoDelay(true);
       // Les octets partent vers le client tels qu'ils arrivent. Une copie est analysée pour reconstituer la réponse.
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let answer = '';
-      let finished = false;
-      let failed = false;
-      let toolCalls = false;
-      const handleLine = (line: string): void => {
-        if (!line.startsWith('data:')) return;
-        const data = line.slice(5).trim();
-        if (data === '[DONE]') { finished = true; return; }
-        try {
-          const j = JSON.parse(data) as { error?: unknown; choices?: { delta?: { content?: unknown; tool_calls?: unknown; function_call?: unknown }; finish_reason?: unknown }[] };
-          if (j.error !== undefined) failed = true;
-          const c = j.choices?.[0];
-          if (typeof c?.delta?.content === 'string') answer += c.delta.content;
-          if (c?.delta?.tool_calls !== undefined || c?.delta?.function_call !== undefined || c?.finish_reason === 'tool_calls' || c?.finish_reason === 'function_call') toolCalls = true;
-          if (c?.finish_reason === 'stop' || c?.finish_reason === 'length') finished = true;
-        } catch { /* ligne de données non JSON : relayée sans être interprétée */ }
-      };
+      const tap = dialect.tap();
       try {
-        for await (const chunk of up.body as unknown as AsyncIterable<Uint8Array>) {
-          await writeChunk(res, chunk);
-          buffer += decoder.decode(chunk, { stream: true });
-          let nl: number;
-          while ((nl = buffer.indexOf('\n')) >= 0) { handleLine(buffer.slice(0, nl).replace(/\r$/, '')); buffer = buffer.slice(nl + 1); }
-        }
-        if (buffer) handleLine(buffer.replace(/\r$/, ''));
-      } catch {
-        if (!finished) failed = true; // interrompu avant la fin : jamais scellé. Si la fin a été vue, la réponse est complète.
-      }
+        for await (const chunk of up.body as unknown as AsyncIterable<Uint8Array>) { await writeChunk(res, chunk); tap.feed(chunk); }
+      } catch { /* client ou amont parti : on n'a pas vu la fin */ }
+      const r: MARStreamResult = tap.end();
+      const complete = r.finished && !r.failed; // interrompu avant la fin : jamais scellé. Si la fin a été vue, la réponse est complète.
       let sealed: MARCheckpoint | undefined;
-      if (finished && !failed && !toolCalls && answer !== '') { try { sealed = this.seal(session, sealedUser, answer); } catch { sealed = undefined; } }
+      if (complete && r.toolCalls.length === 0 && r.answer !== '') { try { sealed = this.seal(session, sealedUser, r.answer); } catch { sealed = undefined; } }
+      if (complete && (sealed || r.toolCalls.length > 0)) journal(r, sealed);
       res.end();
       this.o.onEvent?.({ type: 'turn', ...info, sealed: sealed !== undefined, checkpoint: sealed?.hash, depth: sealed?.depth });
       return;
     }
 
     const buf = Buffer.from(await up.arrayBuffer());
-    let answer: string | undefined;
-    try {
-      const j = JSON.parse(buf.toString('utf8')) as { choices?: { message?: { content?: unknown; tool_calls?: unknown; function_call?: unknown } }[] };
-      const msg = j.choices?.[0]?.message;
-      if (j.choices?.length === 1 && typeof msg?.content === 'string' && msg.content !== '' && msg.tool_calls === undefined && msg.function_call === undefined) answer = msg.content;
-    } catch { /* réponse non JSON : relayée, non scellée */ }
+    let parsed: { answer?: string; toolCalls: unknown[] } = { toolCalls: [] };
+    try { parsed = dialect.parse(buf); } catch { /* réponse non JSON : relayée, non scellée */ }
     let cp: MARCheckpoint | undefined;
-    if (answer !== undefined) { try { cp = this.seal(session, sealedUser, answer); } catch { cp = undefined; } }
+    if (parsed.answer !== undefined) { try { cp = this.seal(session, sealedUser, parsed.answer); } catch { cp = undefined; } }
+    if (cp || parsed.toolCalls.length > 0) journal({ answer: parsed.answer ?? '', toolCalls: parsed.toolCalls }, cp);
     res.writeHead(200, { ...this.relayedHeaders(up), 'content-length': String(buf.length), ...marHeaders(cp) });
     res.end(buf);
     this.o.onEvent?.({ type: 'turn', ...info, sealed: cp !== undefined, checkpoint: cp?.hash, depth: cp?.depth });

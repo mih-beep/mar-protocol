@@ -72,3 +72,28 @@ export function marVerifyCheckpointSignature(cp: MARCheckpoint, sig: MARSignatur
     return false;
   }
 }
+
+// --- signature d'une empreinte (sceau d'un fichier .mar, d'une ancre) ----------------------------------------------------
+/** Signature Ed25519 d'une empreinte SHA-256, séparée par « domaine » (une signature de fichier ne vaut pas signature d'ancre). */
+export interface MARDigestSignature { alg: typeof MAR_SIG_ALG; publicKey: string; keyId: string; signature: string }
+
+const digestMessage = (domain: string, digest: string): Buffer => Buffer.from(`MAR/2:${domain}:${digest}`, 'utf8');
+
+export function marSignDigest(domain: string, digest: string, privateKey: string): MARDigestSignature {
+  if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('[MAR-Sig] empreinte invalide');
+  if (!HEX.test(privateKey)) throw new Error('[MAR-Sig] Clé privée invalide (DER PKCS#8 en hexadécimal attendu)');
+  const priv = createPrivateKey({ key: Buffer.from(privateKey, 'hex'), format: 'der', type: 'pkcs8' });
+  const publicKey = createPublicKey(priv).export({ format: 'der', type: 'spki' }).toString('hex');
+  return { alg: MAR_SIG_ALG, publicKey, keyId: marKeyFingerprint(publicKey), signature: sign(null, digestMessage(domain, digest), priv).toString('hex') };
+}
+
+/** Vrai si la signature est correcte pour la clé qu'elle annonce. Ne dit RIEN de la confiance : comparez `publicKey` à la clé que vous connaissez. */
+export function marVerifyDigestSignature(domain: string, digest: string, sig: unknown): boolean {
+  try {
+    const s = sig as MARDigestSignature;
+    if (typeof s !== 'object' || s === null || s.alg !== MAR_SIG_ALG || !HEX.test(s.publicKey ?? '') || !HEX.test(s.signature ?? '') || s.signature.length !== 128) return false;
+    if (s.keyId !== marKeyFingerprint(s.publicKey)) return false;
+    const pub = createPublicKey({ key: Buffer.from(s.publicKey, 'hex'), format: 'der', type: 'spki' });
+    return verify(null, digestMessage(domain, digest), pub, Buffer.from(s.signature, 'hex'));
+  } catch { return false; }
+}

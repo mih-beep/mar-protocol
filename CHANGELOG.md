@@ -2,6 +2,26 @@
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les versions suivent le [versionnement sémantique](https://semver.org/lang/fr/).
 
+## [2.1.0] - 2026-12-15
+
+### Ajouté
+
+- **`.mar` infalsifiable** : signature Ed25519 du sceau global (`--sign-key`, `mar keygen`), HMAC optionnel (`--hmac`, `MAR_HMAC_KEY`), exigence de confiance à la lecture (`--trusted-key`, `--require-signature`), fichier d'ancre `.anchor` (`mar anchor`, `--anchor`) et vérification `--anchor` / `--strict-anchor` : retour en arrière, troncature et historique différent sont détectés. `marSignDigest`, `marVerifyDigestSignature`, `marCreateAnchor`, `marParseAnchor`, `marCheckAnchor`.
+- **Durcissement du conteneur** : en-têtes locaux comparés au répertoire central, octets non décrits refusés, rapport de compression borné (`maxRatio`), nombre d'entrées borné, JSON canonique exigé (clés en double refusées), sessions en double refusées. Tests : chaque bit d'un fichier signé inversé, troncature à toutes les longueurs, ajouts.
+- **Glass Box** : journal des tours (`MARTurnLog`, option `turnLog` du proxy) et dossier d'audit lisible (`marBuildAudit`, `marVerifyAudit`, `mar audit`, `mar export --with-audit`) : entrée effective, sortie, statut par tour, manifeste signable, régénération déterministe.
+- **Proxy Anthropic natif** (`POST /v1/messages`, option `upstreams.anthropic`, `mar proxy --anthropic`) : `system` de premier niveau, blocs typés, boucle d'outils, `cache_control` sur le préfixe stable (jamais sur la partie variable, 4 points au plus), flux SSE natif relayé sans tampon.
+- **Proxy Gemini natif** (`:generateContent` / `:streamGenerateContent`, option `upstreams.gemini`, `mar proxy --gemini`) : `contents` / `systemInstruction`, flux SSE et tableau JSON, clé en en-tête ou en paramètre.
+- `src/dialects.ts` : les trois dialectes (OpenAI, Anthropic, Gemini) partagent une seule mémoire et les mêmes règles.
+
+### Modifié
+
+- `MAROpenAIProxyOptions.upstreamUrl` devient facultatif (au moins un amont est requis). Avec `accessToken`, chaque amont configuré exige sa clé. Le jeton d'accès est accepté dans `Authorization`, `x-api-key`, `x-goog-api-key` ou `?key=`.
+- `marReadFile`, `marVerifyFile` et `marImportFile` acceptent des options de confiance (`MARTrustOptions`) ; le verdict de `marVerifyFile` porte un rapport `trust`.
+
+### Limites
+
+- Anthropic et Gemini sont testés contre des faux amonts, pas contre les vrais services. Pas d'horodatage RFC 3161 fourni (commandes `openssl` documentées, non exécutées ici). Le modèle d'un tour d'audit est celui de la requête, non prouvé par le checkpoint.
+
 ## [2.0.0] - 2026-12-14
 
 ### Ajouté

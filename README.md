@@ -78,7 +78,23 @@ mar import ~/Desktop/everything.mar                  # full check, then merge (n
 * **Media**: a message can reference an image or audio file by SHA-256 (`marMediaMessage`, `MARMediaStore`). On export you choose to embed the files (heavier) or keep only their hashes (lighter). On import each media is looked up by hash on the device, then extracted from the file, otherwise reported as *missing*: the AI knows it existed, it just cannot display it. No adapter attaches media automatically yet.
 * **Whole history**: `--all` (or the checkbox in the app) walks every sealed tab of the store. Each session keeps its checkpoint tree intact. Rough size: text compresses well; about 10 to 15 MB for 10,000 messages is a reasonable expectation, to be measured on your data.
 * **Import never overwrites.** New sessions are added; a session the file extends is extended; if your local copy is already ahead it is kept. If the same session ID has two different histories it is a **conflict**: the session ID is part of every checkpoint hash, so a session cannot be renamed; you keep your local version (the file's version of that session is ignored) or cancel the whole import.
-* **What a valid file proves, and what it does not.** It proves the file is internally consistent and untouched since it was written. It does not prove it is the history you really held: someone can build another, fully consistent file. Note the head hash of your sessions elsewhere (or anchor it) and compare with `mar verify --head <session>=<hash>`.
+* **What a valid file proves, and what it does not.** On its own, it proves the file is internally consistent and untouched since it was written. It does not prove it is the history you really held: SHA-256 is public, so someone can build another, fully consistent file and recompute every hash. The next section closes that gap with a secret key (signature, HMAC) and an outside reference (anchor).
+
+### Making the `.mar` tamper-evident: signature, HMAC, anchor
+
+```bash
+mar keygen --out mykey                                   # mykey.key (private, mode 600) + mykey.pub
+mar export --all --sign-key mykey.key --anchor -o memory.mar
+mar verify memory.mar --trusted-key mykey.pub --anchor memory.anchor
+mar import memory.mar --trusted-key mykey.pub --anchor memory.anchor
+```
+
+* **Ed25519 signature.** The export signs the global seal, which covers every file, every session head, the date and the agent name. The public key travels in the file, but a key found *inside* a file proves nothing about who holds it: the import only treats the file as yours when you give it the public key you know (`--trusted-key`). With a trusted key, an unsigned file, a file signed by someone else, and a file whose signature was stripped are all refused, so an attacker who rebuilds a whole consistent history still cannot produce your signature. Without `--trusted-key`, `mar verify` says so plainly: the signature proves consistency, not authorship. The private key is never written into the file; `mar keygen` creates it with mode 600 and refuses to overwrite, and `--sign-key` refuses a key file readable by other users (or use the `MAR_SIGNING_KEY` variable).
+* **HMAC (regulated mode).** `MAR_HMAC_KEY=<32+ bytes> mar export --hmac ...` adds an HMAC-SHA256 of the seal; `mar verify --hmac` (same variable) requires it. Use it when both sides share a secret and you do not want to manage key pairs. An HMAC proves that someone with the key wrote the file; it cannot tell the two key holders apart.
+* **External anchor.** `--anchor` (or `mar anchor file.mar`) writes a small text file with the head of every session and the SHA-256 of the `.mar`. Keep it somewhere the file's holder cannot rewrite. `mar verify --anchor` then refuses: a **rollback** (an older valid file: it stops before the anchored head), a **truncation** (an anchored session is missing), and a **different history** (the anchored head is not in the file's chain, even when the chain is perfectly consistent). A file that *extends* the anchor is accepted (it only has more turns); `--strict-anchor` demands the exact anchored bytes. `--head <session>=<hash>` does the same check for one head you noted by hand.
+* **Timestamping the anchor.** An anchor proves *what*, not *when*, until a third party stamps it. With the standard RFC 3161 tools: `openssl ts -query -data memory.anchor -sha256 -cert -no_nonce -out memory.tsq`, send the `.tsq` to a timestamp authority you trust (`curl -H 'Content-Type: application/timestamp-query' --data-binary @memory.tsq <TSA url> -o memory.tsr`), keep the `.tsr`, and check it later with `openssl ts -verify -data memory.anchor -in memory.tsr -CAfile <TSA certificates>`. E-mailing the anchor to yourself or a counterparty, or committing it to a repository, gives a weaker date from the mail server or the forge. MAR does not ship a timestamp client, and these commands were not run here against a live authority.
+* **Container hardening.** The reader refuses: paths with `..` or absolute paths, duplicate entries, local headers that disagree with the central directory, bytes not described by any entry, trailing or leading garbage, abnormal compression ratios (configurable `maxRatio`) and oversized contents, non-canonical JSON (duplicate keys, reordered or re-spaced text) and duplicate sessions. The test suite flips every bit of a signed file, truncates it at every length and appends bytes: all are refused.
+* **What this does not give you.** A signature only proves a key signed. If the private key leaks, the signature means nothing; there is no revocation. An old file with a valid signature is still valid: rollback is detected only against an anchor or a head you kept, or by the local store when you import. The date inside the file (`exportedAt`) is the signer's clock.
 
 ## Quick start
 
@@ -92,7 +108,24 @@ npm run app                                       # local web app (Conversation 
 
 ### The proxy
 
-Point any OpenAI-compatible client to `http://localhost:8080/v1` (or `http://localhost:8080/s/<name>/v1` for a named session, for clients that cannot set headers).
+Point any OpenAI-compatible client to `http://localhost:8080/v1` (or `http://localhost:8080/s/<name>/v1` for a named session, for clients that cannot set headers). The same proxy also speaks the **native Anthropic** and **native Gemini** APIs, over the same memory:
+
+```bash
+export MAR_ANTHROPIC_API_KEY=sk-ant-...  GEMINI_API_KEY=...
+mar proxy --anthropic --gemini                 # OpenAI + Anthropic + Gemini on one port
+mar proxy --anthropic --no-openai              # Anthropic only
+```
+
+| API | Endpoint on the proxy | Client setting |
+|---|---|---|
+| OpenAI-compatible | `POST /v1/chat/completions` | base URL `http://localhost:8080/v1` |
+| Anthropic | `POST /v1/messages` | base URL `http://localhost:8080` (the SDK adds `/v1/messages`) |
+| Gemini | `POST /v1beta/models/<model>:generateContent` and `:streamGenerateContent` | base URL `http://localhost:8080` |
+
+* **Anthropic.** `system` stays a top-level field and is forwarded as sent; `messages` is replaced by the MAR context as typed content blocks; `max_tokens`, `tools`, `tool_choice`, `thinking`, `metadata` and every other field pass through. A tool loop is recognised (a `tool_result` is not a new question): the current turn, from your last real user message to the end, is forwarded intact and only the final text answer is sealed. The SSE events (`message_start` … `message_stop`) are relayed as they arrive. **Prompt caching:** `cache_control: {type: "ephemeral"}` is placed on the last block of the stable prefix, never on the variable part (RAG passages, recent exchanges, your question); if your own request already carries four cache breakpoints, MAR adds none (the API allows four). Turn it off with `upstreams.anthropic.cacheControl: false`. Anthropic caches only prefixes above a model-dependent minimum length: below it, the mark is simply ignored. Consecutive messages of the same role are merged by the Anthropic API, a documented behaviour MAR relies on at the boundary between the context and your current turn. Thinking blocks and `refusal`/`pause_turn` answers are not sealed.
+* **Gemini.** `systemInstruction` (or `system_instruction`), `generationConfig`, `safetySettings`, `tools` and `toolConfig` pass through; `contents` is replaced by the MAR context (roles `user`/`model`). Streaming works with `alt=sse` and with the plain JSON-array stream. Your API key can be in `x-goog-api-key` or in `?key=`; if the proxy has its own key it replaces yours, including in the URL. Gemini has no `cache_control`: its automatic prefix caching benefits from the stable prefix, nothing is added. A request with `cachedContent` is forwarded untouched. Gemini also offers an OpenAI-compatible endpoint (`https://generativelanguage.googleapis.com/v1beta/openai`) which the OpenAI route can use as upstream.
+* **Same rules everywhere.** History with images, attachments or tool calls is forwarded untouched and unremembered (`x-mar-passthrough`); the current turn's images and tools go through; errors from the upstream are relayed as they are and seal nothing; a client that disconnects mid-stream seals nothing; one memory serves all three dialects (a conversation started through OpenAI can continue through Anthropic).
+* **Not validated against the real services.** The three dialects are tested against protocol-level fakes that imitate the documented formats (JSON, SSE, tools, images, cache marks, errors). Run your own acceptance test against the real Anthropic and Gemini endpoints before relying on it.
 
 * The proxy only touches `messages`. `tools`, `tool_choice`, `functions`, `function_call`, `response_format`, `stream_options` and every other field go through unchanged. Images and audio in the **current turn** go through untouched; other `/v1/*` routes (models, embeddings, audio...) are relayed as-is.
 * **Streaming** (`text/event-stream`) is relayed chunk by chunk, with no buffering; a copy is parsed to seal the final answer. A client that disconnects mid-stream seals nothing.
@@ -105,9 +138,34 @@ Point any OpenAI-compatible client to `http://localhost:8080/v1` (or `http://loc
 * **The store is on disk** (`MARDiskStore`: `index.jsonl`, `checkpoints/`, `content/`, lazily read, bounded RAM; measured with `npm run bench:disk`: 100,000 messages, store RAM about 0.4 MB after a verified tail read, about 3 MB after reading the whole history). It is **single-writer**: one process at a time per directory. The first verification of a very long chain reads every checkpoint once (O(depth)); later turns are O(1).
 * **The default RAG is basic**: lexical full-text (SQLite FTS5 through Node's built-in `node:sqlite`, Node ≥ 22.5, still flagged experimental). It does not find synonyms. Plug a vector RAG through `MAR_RAG_Interface` for semantic search.
 * **PDF ingestion is minimal**: text-based, unencrypted PDFs with ordinary fonts. Scanned PDFs, encrypted PDFs and some font encodings are refused with a clear message, never ingested as garbage.
-* **The proxy is plain local HTTP** and covers the OpenAI *chat completions* API only (not Anthropic's native API, nor the *responses* API). It was tested against a protocol-level fake of OpenAI (JSON, SSE, tools, images, errors) in the test suite; it has not been validated here against real Chatbox, Open WebUI or Cursor sessions. Note that some hosted clients call the API from their own servers and therefore cannot reach `localhost` at all.
-* **MAR proves consistency, not truth.** A chain proves a state was not altered; it does not authenticate who wrote it unless you add signatures (Ed25519) or an external anchor.
+* **The proxy is plain local HTTP** and covers the OpenAI *chat completions*, Anthropic *messages* and Gemini *generateContent* APIs (not the OpenAI *responses* API, not Anthropic batches or Gemini's explicit caching). It was tested against protocol-level fakes in the test suite; it has not been validated here against the real services, nor against real Chatbox, Open WebUI or Cursor sessions. Some hosted clients call the API from their own servers and therefore cannot reach `localhost` at all.
+* **MAR proves consistency, not truth.** A chain proves a state was not altered. Authorship needs a signature checked against a key you know (`--trusted-key`); freshness needs an anchor you kept elsewhere; the date needs a third-party timestamp. None of it says the model's answers are correct.
+* **The audit folder is a record, not a witness** (see the next section): the model name is the one in the request, the input is what the proxy declares it sent.
 * Cross-device sync, revocation and licensing are out of scope.
+
+## The audit folder: see what the AI read and answered
+
+A checkpoint seals the question and the answer. It does not seal the system prompt, the RAG selection or the choice of recent messages that were actually shown to the model. The proxy therefore keeps a **turn journal** (`<dir>/turns/<session>.jsonl`, hash-chained, tied to the checkpoint that seals each answer; `--no-audit-log` turns it off), and the audit folder turns it into something a human can read, without parsing JSONL or opening a ZIP:
+
+```bash
+mar export --all --with-audit --sign-key mykey.key --anchor -o memory.mar   # also writes memory.audit/
+mar audit memory.mar --out review.audit                                      # from a .mar (and the journal, if you have it)
+mar audit memory.mar --verify memory.audit --trusted-key mykey.pub           # regenerate and compare, byte for byte
+```
+
+```
+memory.audit/
+  index.md              file, hashes, sessions, declared models, verification result
+  session-<id>.md       turn by turn: metadata, input actually sent, output, checks
+  turns/<id>.jsonl      the raw chained journal (machine-readable copy)
+  audit.manifest.json   hash of every file, of the .mar and of the journal heads; signed if you give a key
+```
+
+For each turn the file shows: time, session, model, parent and current checkpoint hashes; the **input as sent** (system prompt, stable history, the exact RAG passages injected, the latest messages, your current turn) with its SHA-256; the **output** (answer and tool calls); and a status: *Vérifié / Intègre*, *Rejeté / Altéré* with the reason, or *entrée non journalisée* when only the sealed question and answer exist (turns sealed before the journal, or outside the proxy). Answers that ask for a tool are journaled in their own section: MAR seals only final text answers.
+
+* **Derived, not trusted.** The folder is regenerated from the `.mar` and the journal; `mar audit --verify` rebuilds every file and compares bytes, so an edited Markdown file is caught even if someone rewrites the manifest. Sign the manifest and put its hash in the anchor (`--with-audit --anchor` does) to catch a journal that was rewritten and re-chained wholesale.
+* **What it proves.** Questions, answers and their order are exactly the sealed content. For journaled turns: the recorded input matches its hash, is bound to the checkpoint, the recorded question and answer equal the sealed ones, and each context message is found in the sealed content (RAG passages from documents are found in the sealed library, when the library is in the file).
+* **What it does not prove.** That these bytes are what the model really received (it is the proxy's own record; the model is not a witness); which model answered (the name comes from the request, and no checkpoint binds it); the time (local clock). Images are replaced by their hash in the record. Without a signature and an anchor, nothing says the journal is the one the proxy wrote.
 
 ---
 

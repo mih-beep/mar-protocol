@@ -25,6 +25,11 @@ import { marVerifyCheckpoint, marVerifyLink, type MARCheckpoint } from './mar-co
 import { parentKeyOf, rootOf, type MARStore } from './store.js';
 import { marFindMedia, marMediaRefs, sha256Hex, type MARMediaRef, type MARMediaStore } from './media.js';
 import { zipRead, zipWrite, MARZipError, type MARZipEntry } from './zip.js';
+import { marSignDigest, marVerifyDigestSignature, type MARDigestSignature } from './signature.js';
+import { marCheckAnchor, MARFileAnchorError, type MARAnchorCheck, type MARAnchorFile } from './anchor-file.js';
+
+/** Clé HMAC minimale (octets), comme pour MARRegulatedStorage. */
+export const MAR_FILE_MIN_HMAC_BYTES = 32;
 
 export const MAR_FILE_FORMAT = 'MAR-FILE';
 export const MAR_FILE_VERSION = 2;
@@ -44,6 +49,38 @@ export interface MARFileManifest {
   files: Record<string, string>;
   /** SHA-256 de l'ensemble : fichiers, têtes, médias. */
   globalHash: string;
+  /** Signature Ed25519 de `globalHash` (donc des têtes, des fichiers, de la date et de l'agent). Absente si l'export n'a pas été signé. */
+  seal?: MARDigestSignature;
+  /** HMAC-SHA256 de `globalHash` avec une clé secrète partagée (mode régulé). Absent si aucune clé n'a été fournie. */
+  hmac?: string;
+}
+
+const hmacOf = (key: string | Uint8Array, globalHash: string): string => {
+  const k = typeof key === 'string' ? Buffer.from(key, 'utf8') : Buffer.from(key);
+  if (k.length < MAR_FILE_MIN_HMAC_BYTES) throw new MARFileError(`clé HMAC trop courte (${MAR_FILE_MIN_HMAC_BYTES} octets minimum)`);
+  return crypto.createHmac('sha256', k).update(`MAR/2:file-hmac:${globalHash}`).digest('hex');
+};
+const sameHex = (a: string, b: string): boolean => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+/** Réglages de confiance à la lecture. Sans eux, le fichier est vérifié pour sa cohérence interne seulement. */
+export interface MARTrustOptions {
+  /** Clé publique Ed25519 (hex DER SPKI) de confiance : le fichier DOIT être signé par elle. Une chaîne non signée ou re-signée par un tiers est refusée. */
+  trustedPublicKey?: string;
+  /** Exige une signature (de n'importe quelle clé). Implicite avec `trustedPublicKey`. */
+  requireSignature?: boolean;
+  /** Clé HMAC partagée : le fichier DOIT porter un HMAC correct. */
+  hmacKey?: string | Uint8Array;
+  /** Ancre externe : le fichier doit atteindre les têtes ancrées (sinon rollback, troncature ou historique différent). */
+  anchor?: MARAnchorFile;
+  /** Avec une ancre : exiger exactement le fichier ancré (octet pour octet). */
+  strictAnchor?: boolean;
+}
+export interface MARTrustReport {
+  signature: 'none' | 'valid-untrusted' | 'trusted';
+  keyId?: string;
+  publicKey?: string;
+  hmac: 'none' | 'unchecked' | 'valid';
+  anchor?: MARAnchorCheck[];
 }
 
 const globalHashOf = (m: Pick<MARFileManifest, 'files' | 'sessions' | 'media' | 'agent' | 'exportedAt'>): string =>
@@ -108,6 +145,10 @@ export interface MARExportFileOptions {
   /** Inclure les fichiers médias (plus lourd) ou seulement leurs empreintes (plus léger). Une fonction reçoit le scan et décide. Défaut : non. */
   includeMedia?: boolean | ((scan: MARStoreScan) => boolean | Promise<boolean>);
   now?: Date;
+  /** Clé privée Ed25519 (hex PKCS#8) : signe le sceau global. Voir `marGenerateSigningKeys`. Jamais écrite dans le fichier. */
+  signingKey?: string;
+  /** Clé secrète partagée (32 octets minimum) : ajoute un HMAC du sceau global (mode régulé). */
+  hmacKey?: string | Uint8Array;
 }
 export interface MARExportFileResult {
   bytes: Buffer;
@@ -155,7 +196,12 @@ export async function marExportFile(store: MARStore, options: MARExportFileOptio
   }
   const agent = marSafeAgentName(options.agent ?? 'assistant');
   const partial = { agent, exportedAt: now.toISOString(), files, sessions, media };
-  const manifest: MARFileManifest = { format: MAR_FILE_FORMAT, version: MAR_FILE_VERSION, exportedAt: partial.exportedAt, agent, sessions, media, files, globalHash: globalHashOf(partial) };
+  const globalHash = globalHashOf(partial);
+  const manifest: MARFileManifest = {
+    format: MAR_FILE_FORMAT, version: MAR_FILE_VERSION, exportedAt: partial.exportedAt, agent, sessions, media, files, globalHash,
+    ...(options.signingKey ? { seal: marSignDigest('file-seal', globalHash, options.signingKey) } : {}),
+    ...(options.hmacKey ? { hmac: hmacOf(options.hmacKey, globalHash) } : {})
+  };
   const bytes = zipWrite([{ name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 1), 'utf8') }, ...entries]);
   return { bytes, manifest, defaultName: `${agent}-${now.toISOString().slice(0, 10)}.mar`, scan, mediaIncluded, mediaUnavailable };
 }
@@ -167,12 +213,21 @@ export interface MARFileContent {
   checkpoints: Map<string, Collected & { session: string }>;
   /** Fichiers médias inclus, par empreinte. */
   mediaFiles: Map<string, Buffer>;
+  trust: MARTrustReport;
+}
+
+/** JSON « canonique » : exactement ce que `JSON.stringify` écrirait. Refuse clés en double, espaces ou ordre surprenants (deux lecteurs ne verraient pas la même chose). */
+function strictJson(text: string, indent: number | undefined, what: string): unknown {
+  let v: unknown;
+  try { v = JSON.parse(text); } catch { throw new MARFileError(`Ce fichier a été altéré (${what} illisible).`); }
+  if (JSON.stringify(v, null, indent) !== text) throw new MARFileError(`Ce fichier a été altéré (${what} : forme non canonique ou clés en double).`);
+  return v;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** Lit et vérifie entièrement un `.mar`. Lève `MARFileError` (message clair, destiné à l'utilisateur) au moindre écart. */
-export function marReadFile(bytes: Buffer, expectedHeads: Record<string, string> = {}): MARFileContent {
+export function marReadFile(bytes: Buffer, expectedHeads: Record<string, string> = {}, trust: MARTrustOptions = {}): MARFileContent {
   let zip: Map<string, Buffer>;
   try { zip = zipRead(bytes, { requireSeal: true }); } catch (err) {
     if (err instanceof MARZipError) throw new MARFileError(`Ce fichier a été altéré ou n'est pas un fichier .mar : ${err.message}.`);
@@ -180,8 +235,7 @@ export function marReadFile(bytes: Buffer, expectedHeads: Record<string, string>
   }
   const rawManifest = zip.get('manifest.json');
   if (!rawManifest) throw new MARFileError("Ce n'est pas un fichier .mar de MAR (manifeste absent).");
-  let m: unknown;
-  try { m = JSON.parse(rawManifest.toString('utf8')); } catch { throw new MARFileError('Ce fichier a été altéré (manifeste illisible).'); }
+  const m = strictJson(rawManifest.toString('utf8'), 1, 'manifeste');
   if (!isObj(m) || m.format !== MAR_FILE_FORMAT) throw new MARFileError("Ce n'est pas un fichier .mar de MAR (format inconnu).");
   if (m.version !== MAR_FILE_VERSION) throw new MARFileError(`Version de fichier .mar non prise en charge (${String(m.version)}). Mettez MAR à jour.`);
   const man = m as unknown as MARFileManifest;
@@ -207,8 +261,8 @@ export function marReadFile(bytes: Buffer, expectedHeads: Record<string, string>
     let messages = 0;
     for (const line of raw.toString('utf8').split('\n')) {
       if (line === '') continue;
-      let rec: { cp?: MARCheckpoint; messages?: unknown };
-      try { rec = JSON.parse(line); } catch { throw new MARFileError(`Ce fichier a été altéré (ligne illisible dans la session ${s.id}).`); }
+      const rec = strictJson(line, undefined, `ligne de la session ${s.id}`) as { cp?: MARCheckpoint; messages?: unknown };
+      if (typeof rec !== 'object' || rec === null) throw new MARFileError(`Ce fichier a été altéré (ligne illisible dans la session ${s.id}).`);
       const cp = rec.cp;
       if (!cp || !Array.isArray(rec.messages) || rec.messages.some((x) => typeof x !== 'string')) throw new MARFileError(`Ce fichier a été altéré (checkpoint mal formé dans la session ${s.id}).`);
       if (!marVerifyCheckpoint(cp)) throw new MARFileError(`Ce fichier a été altéré (hash du checkpoint ${String(cp.hash)} invalide).`);
@@ -249,21 +303,47 @@ export function marReadFile(bytes: Buffer, expectedHeads: Record<string, string>
     if (!data || sha256Hex(data) !== x.sha256 || data.length !== x.bytes) throw new MARFileError(`Ce fichier a été altéré (le média ${x.sha256} ne correspond plus à son empreinte).`);
     mediaFiles.set(x.sha256, data);
   }
-  return { manifest: man, checkpoints: cps, mediaFiles };
+  if (new Set(man.sessions.map((s) => s.id)).size !== man.sessions.length) throw new MARFileError('Ce fichier a été altéré (session en double dans le manifeste).');
+  // 5. confiance : signature, HMAC, ancre. Le sceau d'octets (SHA-256) est public : il protège d'une corruption, pas d'un faussaire.
+  const report = checkTrust(man, trust);
+  const content: MARFileContent = { manifest: man, checkpoints: cps, mediaFiles, trust: report };
+  if (trust.anchor) {
+    try { report.anchor = marCheckAnchor(bytes, content, trust.anchor, trust.strictAnchor === true); }
+    catch (err) { if (err instanceof MARFileAnchorError) throw new MARFileError(`Ancre non respectée — ${err.message}.`); throw err; }
+  }
+  return content;
+}
+
+function checkTrust(man: MARFileManifest, t: MARTrustOptions): MARTrustReport {
+  const report: MARTrustReport = { signature: 'none', hmac: 'none' };
+  if (man.seal !== undefined) {
+    if (!marVerifyDigestSignature('file-seal', man.globalHash, man.seal)) throw new MARFileError('Signature invalide : le fichier a été modifié après avoir été signé, ou la signature a été falsifiée.');
+    report.keyId = man.seal.keyId; report.publicKey = man.seal.publicKey;
+    report.signature = t.trustedPublicKey !== undefined && man.seal.publicKey === t.trustedPublicKey ? 'trusted' : 'valid-untrusted';
+  }
+  if (t.trustedPublicKey !== undefined || t.requireSignature) {
+    if (man.seal === undefined) throw new MARFileError("Ce fichier n'est pas signé alors qu'une signature est exigée (chaîne non signée refusée).");
+    if (t.trustedPublicKey !== undefined && man.seal.publicKey !== t.trustedPublicKey) throw new MARFileError(`Ce fichier est signé par une autre clé (${man.seal.keyId.slice(0, 16)}…) que celle de confiance : refusé.`);
+  }
+  if (man.hmac !== undefined) {
+    if (t.hmacKey === undefined) report.hmac = 'unchecked';
+    else { if (typeof man.hmac !== 'string' || !sameHex(man.hmac, hmacOf(t.hmacKey, man.globalHash))) throw new MARFileError('HMAC invalide : mauvaise clé, ou fichier modifié par quelqu\'un qui n\'a pas la clé.'); report.hmac = 'valid'; }
+  } else if (t.hmacKey !== undefined) throw new MARFileError("Ce fichier ne porte pas de HMAC alors qu'une clé HMAC est fournie : refusé.");
+  return report;
 }
 
 export type MARFileVerdict =
-  | { ok: true; sessions: { id: string; head: string; depth: number; messages: number; linked: boolean }[]; messages: number; media: { total: number; included: number }; exportedAt: string; agent: string; globalHash: string }
+  | { ok: true; sessions: { id: string; head: string; depth: number; messages: number; linked: boolean }[]; messages: number; media: { total: number; included: number }; exportedAt: string; agent: string; globalHash: string; trust: MARTrustReport }
   | { ok: false; error: string };
 
 /** Vérifie un `.mar` sans rien importer. Ne lève jamais. */
-export function marVerifyFile(bytes: Buffer, expectedHeads?: Record<string, string>): MARFileVerdict {
+export function marVerifyFile(bytes: Buffer, expectedHeads?: Record<string, string>, trust?: MARTrustOptions): MARFileVerdict {
   try {
-    const { manifest } = marReadFile(bytes, expectedHeads);
+    const { manifest, trust: tr } = marReadFile(bytes, expectedHeads, trust);
     return {
       ok: true, sessions: manifest.sessions.map((s) => ({ id: s.id, head: s.head.hash, depth: s.head.depth, messages: s.messages, linked: s.linked === true })),
       messages: manifest.sessions.reduce((n, s) => n + s.messages, 0), media: { total: manifest.media.length, included: manifest.media.filter((x) => x.included).length },
-      exportedAt: manifest.exportedAt, agent: manifest.agent, globalHash: manifest.globalHash
+      exportedAt: manifest.exportedAt, agent: manifest.agent, globalHash: manifest.globalHash, trust: tr
     };
   } catch (err) {
     return { ok: false, error: (err as Error).message };
@@ -285,6 +365,8 @@ export interface MARImportOptions {
   /** Ne rien écrire : renvoie ce qui se passerait. */
   dryRun?: boolean;
   expectedHeads?: Record<string, string>;
+  /** Signature, HMAC, ancre exigés (voir `MARTrustOptions`). Un fichier qui ne les respecte pas n'est pas importé. */
+  trust?: MARTrustOptions;
 }
 export type MARSessionImportStatus = 'added' | 'extended' | 'unchanged' | 'local-ahead' | 'conflict-kept' | 'linked-added';
 export interface MARImportReport {
@@ -299,7 +381,7 @@ export interface MARImportReport {
 }
 
 export async function marImportFile(bytes: Buffer, options: MARImportOptions): Promise<MARImportReport> {
-  const { manifest, checkpoints, mediaFiles } = marReadFile(bytes, options.expectedHeads); // rien n'est écrit avant que TOUT soit vérifié
+  const { manifest, checkpoints, mediaFiles } = marReadFile(bytes, options.expectedHeads, options.trust); // rien n'est écrit avant que TOUT soit vérifié
   const store = options.store;
   const chain = (head: MARCheckpoint | undefined): Set<string> => {
     const s = new Set<string>();

@@ -86,6 +86,10 @@ export interface MARZipReadOptions {
   maxEntryBytes?: number;
   /** Exige le sceau global écrit par `zipWrite` (tout octet modifié le fait échouer). */
   requireSeal?: boolean;
+  /** Nombre maximal d'entrées. Défaut : 20 000. */
+  maxEntries?: number;
+  /** Au-delà de 64 Mio décompressés, rapport décompressé/compressé maximal toléré (défaut 200 : un vrai fichier .mar est loin de ce rapport). */
+  maxRatio?: number;
 }
 
 export function zipRead(buf: Buffer, options: MARZipReadOptions = {}): Map<string, Buffer> {
@@ -102,12 +106,15 @@ export function zipRead(buf: Buffer, options: MARZipReadOptions = {}): Map<strin
     if (buf.subarray(eocd + 22).toString('utf8') !== want) throw new MARZipError("l'empreinte globale du fichier ne correspond plus");
   }
   const count = buf.readUInt16LE(eocd + 10);
+  if (count > (options.maxEntries ?? 20_000)) throw new MARZipError(`trop d'entrées (${count}) : fichier suspect`);
   const cdSize = buf.readUInt32LE(eocd + 12);
   const cdOff = buf.readUInt32LE(eocd + 16);
   if (cdOff + cdSize !== eocd) throw new MARZipError('fichier .mar corrompu (répertoire central hors limites)');
   const out = new Map<string, Buffer>();
   let p = cdOff;
   let total = 0;
+  let totalCompressed = 0;
+  const spans: [number, number][] = [];
   for (let i = 0; i < count; i++) {
     if (p + 46 > buf.length || buf.readUInt32LE(p) !== SIG_CENTRAL) throw new MARZipError('fichier .mar corrompu (répertoire central invalide)');
     const flags = buf.readUInt16LE(p + 8), method = buf.readUInt16LE(p + 10), crc = buf.readUInt32LE(p + 16);
@@ -121,10 +128,17 @@ export function zipRead(buf: Buffer, options: MARZipReadOptions = {}): Map<strin
     if (method !== 0 && method !== 8) throw new MARZipError(`méthode de compression non prise en charge pour ${name}`);
     if (usize > maxEntry) throw new MARZipError(`entrée trop grosse : ${name}`);
     total += usize;
+    totalCompressed += csize;
     if (total > maxTotal) throw new MARZipError('contenu décompressé trop gros (fichier suspect)');
+    if (total > 64 * 2 ** 20 && total / Math.max(1, totalCompressed) > (options.maxRatio ?? 200)) throw new MARZipError('rapport de compression anormal (bombe de décompression ?)');
     if (lho + 30 > buf.length || buf.readUInt32LE(lho) !== SIG_LOCAL) throw new MARZipError(`fichier .mar corrompu (en-tête local de ${name})`);
-    const start = lho + 30 + buf.readUInt16LE(lho + 26) + buf.readUInt16LE(lho + 28);
-    if (start + csize > buf.length) throw new MARZipError(`fichier .mar tronqué (${name})`);
+    // l'en-tête local doit dire la même chose que le répertoire central (sinon deux lecteurs verraient deux fichiers différents)
+    const lnlen = buf.readUInt16LE(lho + 26);
+    if (lnlen !== nlen || buf.subarray(lho + 30, lho + 30 + lnlen).toString('utf8') !== name || buf.readUInt16LE(lho + 6) !== flags || buf.readUInt16LE(lho + 8) !== method
+      || buf.readUInt32LE(lho + 14) !== crc || buf.readUInt32LE(lho + 18) !== csize || buf.readUInt32LE(lho + 22) !== usize) throw new MARZipError(`en-tête local incohérent pour ${name} (fichier altéré)`);
+    const start = lho + 30 + lnlen + buf.readUInt16LE(lho + 28);
+    if (start + csize > cdOff) throw new MARZipError(`fichier .mar tronqué (${name})`);
+    spans.push([lho, start + csize]);
     const body = buf.subarray(start, start + csize);
     let data: Buffer;
     try { data = method === 0 ? Buffer.from(body) : zlib.inflateRawSync(body, { maxOutputLength: Math.max(1, usize) }); }
@@ -133,5 +147,10 @@ export function zipRead(buf: Buffer, options: MARZipReadOptions = {}): Map<strin
     if (crc32(data) !== crc) throw new MARZipError(`somme de contrôle incorrecte pour ${name} (fichier altéré)`);
     out.set(name, data);
   }
+  // les entrées doivent se suivre sans chevauchement ni trou (un octet non décrit pourrait cacher quelque chose)
+  spans.sort((a, b) => a[0] - b[0]);
+  let cursor = 0;
+  for (const [a, b] of spans) { if (a !== cursor) throw new MARZipError('octets non déclarés dans le fichier (altéré)'); cursor = b; }
+  if (cursor !== cdOff) throw new MARZipError('octets non déclarés avant le répertoire central (altéré)');
   return out;
 }
