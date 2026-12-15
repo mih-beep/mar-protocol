@@ -1,4 +1,6 @@
 # MAR — Memory Absolute Recall
+[![GitHub tag](https://img.shields.io/github/v/tag/mih-beep/mar-protocol?label=tag&color=10b981)](https://github.com/mih-beep/mar-protocol/releases)
+[![npm](https://img.shields.io/npm/v/mar-protocol?label=npm&color=10b981)](https://www.npmjs.com/package/mar-protocol)
 
 **Une couche d'exploitation de la mémoire pour l'IA locale : vérifiable, sur votre disque, dans un fichier qui vous appartient.**
 
