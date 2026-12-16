@@ -23,6 +23,8 @@ import { parentKeyOf } from './store.js';
 import { marSignDigest, marVerifyDigestSignature, type MARDigestSignature } from './signature.js';
 import { marParseTurnLines, marVerifyTurnRecords, marCanon, type MARTurnRecord } from './turnlog.js';
 import { parseSealedMessage } from './rag.js';
+import { byCodepoint, listDirSorted } from './portable.js';
+
 
 export const MAR_AUDIT_FORMAT = 'MAR-AUDIT';
 const sha = (b: Buffer | string): string => crypto.createHash('sha256').update(b).digest('hex');
@@ -183,7 +185,7 @@ export function marBuildAudit(content: MARFileContent, fileBytes: Buffer, turns:
 export function marReadTurnDir(dir: string): Map<string, MARTurnRecord[]> {
   const out = new Map<string, MARTurnRecord[]>();
   let names: string[] = [];
-  try { names = fs.readdirSync(dir); } catch { return out; }
+  try { names = listDirSorted(dir); } catch { return out; }
   for (const f of names) if (f.endsWith('.jsonl') && SESSION_RE.test(f.slice(0, -6))) out.set(f.slice(0, -6), marParseTurnLines(fs.readFileSync(path.join(dir, f), 'utf8')));
   return out;
 }
@@ -219,7 +221,7 @@ export function marVerifyAudit(dir: string, marBytes: Buffer, trust: MARTrustOpt
     const turns = marReadTurnDir(path.join(root, 'turns'));
     const regen = marBuildAudit(content, marBytes, turns, { fileName: man.marFile.name });
     const onDisk = new Set<string>();
-    const walk = (d: string, rel: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const r = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(path.join(d, e.name), r); else if (r !== 'audit.manifest.json') onDisk.add(r); } };
+    const walk = (d: string, rel: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => byCodepoint(a.name, b.name))) { const r = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(path.join(d, e.name), r); else if (r !== 'audit.manifest.json') onDisk.add(r); } };
     walk(root, '');
     for (const name of onDisk) if (!(name in man.files)) return { ok: false, error: `fichier non déclaré dans l'audit : ${name}` };
     for (const [name, h] of Object.entries(man.files)) {

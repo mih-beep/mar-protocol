@@ -47,6 +47,7 @@ import { MAR_DIALECTS, type MARDialect, type MARDialectId, type MARTurnPlan, typ
 import { marRedactBinary, type MARTurnLog, type MARTurnContextMessage } from './turnlog.js';
 import { assertWindowSize, checkWindowSize, marBuildContext, MAR_DEFAULT_WINDOW, type MARHardware, type MARRagReport, type MARStablePrefixOptions, type MAR_RAG_Interface } from './rag.js';
 import type { MARCheckpoint } from './mar-core.js';
+import { marSuggestWindow } from './autowindow.js';
 
 export interface MARProxySessionConfig {
   windowSize?: number;
@@ -74,6 +75,8 @@ export interface MAROpenAIProxyOptions {
   /** Jeton exigé des clients (Authorization: Bearer ...). Recommandé dès que `apiKey` est défini. Exige `apiKey`. */
   accessToken?: string;
   windowSize?: number;
+  /** Mode Auto-Intelligent : propose une fenêtre par tour (voir `marSuggestWindow`). Un `x-mar-window` ou un `windowSize` de session l'emporte toujours. */
+  autoWindow?: boolean;
   rag?: MAR_RAG_Interface;
   libraries?: string[];
   recentMessages?: number;
@@ -389,7 +392,11 @@ export class MAROpenAIProxy {
     if (this.busy.has(session)) throw new HttpError(409, `un tour est déjà en cours sur la session ${session}`, 'session_busy');
     this.busy.add(session);
     try {
-      await this.memoryTurn(req, res, body, plan, route, session, windowSize, libraries);
+      const explicit = typeof req.headers['x-mar-window'] === 'string' || this.o.sessions?.[session]?.windowSize !== undefined;
+      const win = this.o.autoWindow && !explicit
+        ? marSuggestWindow({ text: plan.userText, documents: libraries.length, history: (this.o.store.headOf(session)?.depth ?? -1) + 1 }).windowSize
+        : windowSize;
+      await this.memoryTurn(req, res, body, plan, route, session, win, libraries);
     } finally {
       this.busy.delete(session);
     }

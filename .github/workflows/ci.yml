@@ -52,10 +52,9 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-  # Non bloquant : signale les vulnérabilités connues des dépendances de production sans faire échouer la CI.
+  # Signale les vulnérabilités connues des dépendances de production sans faire échouer la CI (voir le step ci-dessous).
   audit:
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -68,4 +67,7 @@ jobs:
           else
             npm install --ignore-scripts --no-audit --no-fund
           fi
-      - run: npm audit --omit=dev
+      # Non bloquant au niveau du STEP (pas du job) : le job reste vert ou rouge selon les étapes réelles, l'audit signale seulement.
+      - name: Audit des dépendances de production (non bloquant)
+        run: npm audit --omit=dev
+        continue-on-error: true

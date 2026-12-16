@@ -1,3 +1,4 @@
+import { removeTree } from '../src/portable.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as http from 'node:http';
@@ -61,7 +62,7 @@ test('app : conversation scellée, persistée, reprise après redémarrage et re
     assert.ok(sent.some((m) => m.content === 'Mon code est 4242'), 'le modèle reçoit la mémoire relue depuis la chaîne');
     const list = await (await fetch(`${url}/api/sessions`)).json() as { sessions: { id: string; title: string; depth: number }[] };
     assert.deepEqual(list.sessions.map((s) => [s.id, s.title, s.depth]), [['a1', 'Mon code est 4242', 1]]);
-  } finally { app.close(); fo.server.close(); await fs.rm(dir, { recursive: true }); }
+  } finally { app.close(); fo.server.close(); removeTree(dir); }
 });
 
 test('app : fichier de sessions altéré => démarrage refusé, jamais d\'état douteux', async () => {
@@ -74,7 +75,7 @@ test('app : fichier de sessions altéré => démarrage refusé, jamais d\'état 
   await fs.writeFile(f, (await fs.readFile(f, 'utf8')).replace('secret', 'SECRET'));
   await fs.rm(f + '.bak', { force: true });
   try { await assert.rejects(createApp({ dataDir: dir, ollamaUrl: ollama, windowSize: 4000, maxModelBytes: 1 << 20 })); }
-  finally { fo.server.close(); await fs.rm(dir, { recursive: true }); }
+  finally { fo.server.close(); removeTree(dir); }
 });
 
 test('app : un moteur en échec ne scelle rien', async () => {
@@ -84,7 +85,7 @@ test('app : un moteur en échec ne scelle rien', async () => {
     const r = await post(`${url}/api/chat`, { session: 'a1', model: 'fake', message: 'bonjour' });
     assert.equal(r.status, 502);
     assert.deepEqual(((await (await fetch(`${url}/api/sessions`)).json()) as { sessions: unknown[] }).sessions, []);
-  } finally { app.close(); await fs.rm(dir, { recursive: true }); }
+  } finally { app.close(); removeTree(dir); }
 });
 
 test('app : protections locales (Host, en-tête, origine, identifiants, taille)', async () => {
@@ -103,7 +104,7 @@ test('app : protections locales (Host, en-tête, origine, identifiants, taille)'
     assert.equal((await post(`${url}/api/chat`, { session: '../etc', model: 'm', message: 'x' })).status, 400);
     assert.equal((await fetch(`${url}/api/sessions/..%2f..%2fpasswd`)).status, 400);
     assert.equal((await post(`${url}/api/chat`, { session: 'a', model: 'm', message: 'x'.repeat(100_001) })).status, 400);
-  } finally { app.close(); await fs.rm(dir, { recursive: true }); }
+  } finally { app.close(); removeTree(dir); }
 });
 
 test('app : téléversement GGUF vérifié, puis enregistrement dans Ollama', async () => {
@@ -139,7 +140,7 @@ test('app : téléversement GGUF vérifié, puis enregistrement dans Ollama', as
     const list = await (await fetch(`${url}/api/models`)).json() as { uploaded: { file: string }[]; engine: { name: string }[] };
     assert.deepEqual(list.uploaded.map((u) => u.file), ['tiny.gguf']);
     assert.deepEqual(list.engine.map((e) => e.name), ['fake:latest']);
-  } finally { app.close(); fo.server.close(); await fs.rm(dir, { recursive: true }); }
+  } finally { app.close(); fo.server.close(); removeTree(dir); }
 });
 
 test('app : export .mar, vérification verte, puis rouge à la moindre altération', async () => {
@@ -181,7 +182,7 @@ test('app : export .mar, vérification verte, puis rouge à la moindre altérati
     assert.equal((await verify('{"a":1}')).ok, false);
     assert.equal((await verify('pas du json')).ok, false);
     assert.equal((await fetch(`${url}/api/verify`, { method: 'POST', body: 'x' })).status, 403); // sans en-tête
-  } finally { app.close(); fo.server.close(); await fs.rm(dir, { recursive: true }); }
+  } finally { app.close(); fo.server.close(); removeTree(dir); }
 });
 
 test('app : curseur de fenêtre (validation, avertissement, transmission) et RAG branché', async () => {
@@ -208,7 +209,7 @@ test('app : curseur de fenêtre (validation, avertissement, transmission) et RAG
     assert.ok((t.rag?.verified ?? 0) >= 1); assert.equal(t.rag?.rejected.length, 0);
     const sent = fo.seen.chat[fo.seen.chat.length - 1];
     assert.ok(sent.some((m) => m.content === 'Mon code de coffre est 4242'));
-  } finally { app.close(); fo.server.close(); await fs.rm(dir, { recursive: true }); }
+  } finally { app.close(); fo.server.close(); removeTree(dir); }
 });
 
 test('app : Mémoire — export .mar (une session, puis tout), import sur une autre machine, altération refusée, fusion sans doublon', async () => {
@@ -245,7 +246,7 @@ test('app : Mémoire — export .mar (une session, puis tout), import sur une au
     const B2 = await boot(dirB, ollama);
     assert.equal(((await (await fetch(`${B2.url}/api/sessions`)).json()) as { sessions: unknown[] }).sessions.length, 3);
     B2.app.close();
-  } finally { A.app.close(); B.app.close(); fo.server.close(); await fs.rm(dirA, { recursive: true }); await fs.rm(dirB, { recursive: true }); }
+  } finally { A.app.close(); B.app.close(); fo.server.close(); removeTree(dirA); removeTree(dirB); }
 });
 
 test('app : onglet Proxy — démarrer, utiliser avec un client OpenAI, partager la mémoire avec l\'app, arrêter', async () => {
@@ -273,5 +274,45 @@ test('app : onglet Proxy — démarrer, utiliser avec un client OpenAI, partager
     await fetch(`${url}/api/proxy/stop`, { method: 'POST', headers: H });
     assert.equal(((await (await fetch(`${url}/api/proxy`)).json()) as { active: boolean }).active, false);
     await assert.rejects(() => fetch(`${started.url}/models`));
-  } finally { app.close(); upstream.close(); await fs.rm(dir, { recursive: true }); }
+  } finally { app.close(); upstream.close(); removeTree(dir); }
+});
+
+test('app Glass Box : journal des tours, audit généré et revérifié, falsification du journal détectée, mode auto', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-gb-'));
+  const fo = fakeOllama(); const ollama = await listen(fo.server);
+  let { app, url } = await boot(dir, ollama);
+  try {
+    await post(`${url}/api/chat`, { session: 'g1', model: 'fake', message: 'Mon code est 4242' });
+    const t2 = await (await post(`${url}/api/chat`, { session: 'g1', model: 'fake', message: 'Quel est mon code ?' })).json() as { windowSize: number };
+    assert.equal(t2.windowSize, 4000);
+    // 1. la liste des tours : entrée réellement envoyée, sortie, checkpoint, modèle
+    const r = await (await fetch(`${url}/api/memory/turns?session=g1`)).json() as { ok: boolean; turns: { seq: number; model: string; sent: { role: string; content: string }[]; answer: string; checkpoint: string; windowSize: number }[] };
+    assert.equal(r.ok, true); assert.equal(r.turns.length, 2);
+    assert.equal(r.turns[1].model, 'fake'); assert.match(r.turns[1].checkpoint, /^[0-9a-f]{64}$/);
+    assert.ok(r.turns[1].sent.some((m) => m.content === 'Mon code est 4242'), "l'entrée du 2e tour contient la mémoire relue");
+    assert.equal(r.turns[1].sent.at(-1)!.content, 'Quel est mon code ?'); assert.equal(r.turns[1].answer, fo.seen.chat.length ? `reçu ${fo.seen.chat[1].length}` : '');
+    assert.equal((await fetch(`${url}/api/memory/turns?session=../x`)).status, 400);
+    // 2. l'audit : dossier généré, revérifié, téléchargeable
+    const a = await (await post(`${url}/api/memory/audit`, {})).json() as { ok: boolean; turns: number; journaled: number; auditDir: string; files: string[] };
+    assert.equal(a.ok, true); assert.equal(a.turns, 2); assert.equal(a.journaled, 2);
+    assert.match(await fs.readFile(path.join(a.auditDir, 'index.md'), 'utf8'), /g1.*chaîne intacte/);
+    assert.match(await fs.readFile(path.join(a.auditDir, 'session-g1.md'), 'utf8'), /Quel est mon code/);
+    const zip = await fetch(`${url}/api/memory/audit.zip`); assert.equal(zip.status, 200); assert.equal(zip.headers.get('content-type'), 'application/zip');
+    assert.equal((await zip.arrayBuffer()).byteLength > 200, true);
+    // 3. le journal est conservé après redémarrage
+    app.close(); ({ app, url } = await boot(dir, ollama));
+    assert.equal(((await (await fetch(`${url}/api/memory/turns?session=g1`)).json()) as { turns: unknown[] }).turns.length, 2);
+    // 4. falsification du journal : détectée à l'affichage et à la génération de l'audit
+    const f = path.join(dir, 'turns', 'g1.jsonl'); const txt = await fs.readFile(f, 'utf8');
+    await fs.writeFile(f, txt.replace('Mon code est 4242', 'Mon code est 0000'));
+    const bad = await (await fetch(`${url}/api/memory/turns?session=g1`)).json() as { ok: boolean; error: string; turns: unknown[] };
+    assert.equal(bad.ok, false); assert.equal(bad.turns.length, 0);
+    const failed = await (await post(`${url}/api/memory/audit`, {})).json() as { ok: boolean; error?: string }; assert.equal(failed.ok, false, "l'audit signale la falsification");
+    // 5. mode auto : propose la fenêtre ; un windowSize explicite l'emporte
+    await fs.writeFile(f, txt);
+    const auto = await (await post(`${url}/api/chat`, { session: 'g2', model: 'fake', message: 'Bonjour', auto: true })).json() as { windowSize: number };
+    assert.equal(auto.windowSize, 2000);
+    const both = await (await post(`${url}/api/chat`, { session: 'g2', model: 'fake', message: 'Bonjour encore', auto: true, windowSize: 8000 })).json() as { windowSize: number };
+    assert.equal(both.windowSize, 8000);
+  } finally { app.close(); fo.server.close(); removeTree(dir); }
 });

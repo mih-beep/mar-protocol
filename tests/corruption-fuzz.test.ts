@@ -1,3 +1,4 @@
+import { removeTree } from '../src/portable.js';
 /**
  * Fuzzing de corruption de MARStorage. Invariant testé pour CHAQUE octet du fichier, modifié de 3 façons :
  * le chargement doit soit REFUSER le fichier, soit rendre un état IDENTIQUE à l'original
@@ -48,7 +49,7 @@ for (const withKey of [false, true]) {
     // Les seules mutations tolérées sont celles qui ne changent pas l'état (espaces JSON, horodatage savedAt...).
     assert.ok(refused > harmless, 'la grande majorité des corruptions doit être refusée');
     console.log(`  fuzz ${withKey ? 'hmac' : 'sans clé'} : ${original.length} octets, ${refused} refus, ${harmless} sans effet sur l'état`);
-    await fs.rm(dir, { recursive: true });
+    removeTree(dir);
   });
 }
 
@@ -64,5 +65,5 @@ test('troncature à toute longueur : toujours refusée', async () => {
     try { ok = (await new MARStorage(file, { backup: false }).load()) === null && len > 0; } catch { ok = true; }
     assert.ok(ok || len === 0, `troncature à ${len} octets acceptée`);
   }
-  await fs.rm(dir, { recursive: true });
+  removeTree(dir);
 });

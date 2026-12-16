@@ -1,0 +1,8 @@
+<!-- À fusionner dans <manifest> de android/app/src/main/AndroidManifest.xml -->
+<uses-permission android:name="android.permission.INTERNET" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+<!-- À fusionner dans <application> : le service de premier plan du plugin capawesome (voir sa documentation) -->
+<service android:name="io.capawesome.capacitorjs.plugins.foregroundservice.AndroidForegroundService" android:foregroundServiceType="dataSync" />
+<!-- Le trafic http://127.0.0.1 (boucle locale) est en clair : l'autoriser pour ce seul hôte via res/xml/network_security_config.xml -->

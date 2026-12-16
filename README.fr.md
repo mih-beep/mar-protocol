@@ -83,7 +83,7 @@ mar import memoire.mar --trusted-key macle.pub --anchor memoire.anchor
 * **Ancre externe.** `--anchor` (ou `mar anchor fichier.mar`) écrit un petit fichier texte avec la tête de chaque session et le SHA-256 du `.mar`. Gardez-le là où le détenteur du fichier ne peut pas le réécrire. `mar verify --anchor` refuse alors : un **retour en arrière** (ancien fichier valide : il s'arrête avant la tête ancrée), une **troncature** (une session ancrée manque) et un **historique différent** (la tête ancrée n'est pas dans la chaîne, même parfaitement cohérente). Un fichier qui *prolonge* l'ancre est accepté ; `--strict-anchor` exige les octets exacts. `--head <session>=<hash>` fait le même contrôle pour une tête notée à la main.
 * **Horodater l'ancre.** Une ancre prouve *quoi*, pas *quand*, tant qu'un tiers ne l'a pas horodatée. Avec les outils RFC 3161 standard : `openssl ts -query -data memoire.anchor -sha256 -cert -no_nonce -out memoire.tsq`, envoyez le `.tsq` à une autorité d'horodatage de confiance (`curl -H 'Content-Type: application/timestamp-query' --data-binary @memoire.tsq <URL de l'autorité> -o memoire.tsr`), gardez le `.tsr` et vérifiez plus tard avec `openssl ts -verify -data memoire.anchor -in memoire.tsr -CAfile <certificats de l'autorité>`. S'envoyer l'ancre par e-mail ou la déposer dans un dépôt donne une date plus faible (celle du serveur de messagerie ou de la forge). MAR ne fournit pas de client d'horodatage, et ces commandes n'ont pas été exécutées ici contre une vraie autorité.
 * **Durcissement du conteneur.** Le lecteur refuse : chemins avec `..` ou absolus, entrées en double, en-têtes locaux contredisant le répertoire central, octets non décrits, octets parasites avant ou après, rapports de compression anormaux (`maxRatio` réglable), contenus démesurés, JSON non canonique (clés en double, texte réordonné ou re-espacé) et sessions en double. Les tests inversent chaque bit d'un fichier signé, le tronquent à toutes les longueurs et lui ajoutent des octets : tout est refusé.
-* **Ce que cela ne donne pas.** Une signature prouve seulement qu'une clé a signé. Si la clé privée fuit, la signature ne vaut plus rien ; il n'y a pas de révocation. Un vieux fichier valablement signé reste valide : le retour en arrière n'est détecté que face à une ancre ou une tête que vous avez gardée, ou par le store local à l'import. La date du fichier (`exportedAt`) est l'horloge du signataire.
+* **Ce que cela ne donne pas.** Une signature prouve seulement qu'une clé a signé. Si la clé privée fuit, la signature ne vaut plus rien pour la confiance ; `mar revoke` enregistre une révocation signée, pour que les fichiers signés par cette clé soient refusés à l'usage. Le journal de révocation n'est aussi fiable que l'autorité qui le signe. Un vieux fichier valablement signé reste valide : le retour en arrière n'est détecté que face à une ancre ou une tête que vous avez gardée, ou par le store local à l'import. La date du fichier (`exportedAt`) est l'horloge du signataire.
 
 ## Démarrage rapide
 
@@ -133,6 +133,30 @@ Le dossier contient `index.md` (vue d'ensemble, verdict), `session-<id>.md` (tou
 * **Ce qu'il prouve.** Questions, réponses et ordre = contenu scellé. Pour les tours journalisés : l'entrée enregistrée correspond à son empreinte, est liée au checkpoint, la question et la réponse enregistrées égalent celles scellées, et chaque message de contexte se retrouve dans le contenu scellé.
 * **Ce qu'il ne prouve pas.** Que le modèle a reçu exactement ces octets (c'est le registre du proxy, le modèle n'est pas témoin) ; quel modèle a répondu (nom de la requête, aucun checkpoint ne le lie) ; l'heure (horloge locale). Les images sont remplacées par leur hash. Sans signature ni ancre, rien ne dit que le journal est celui qu'a écrit le proxy.
 
+## Nouveautés de la 3.0 (fonctions optionnelles, lire les limites)
+
+### Scellement optionnel du cache KV
+
+`mar seal-kvcache` capture le cache KV d'un document depuis un serveur llama.cpp local (slots), enveloppe les octets du moteur dans une enveloppe MAR, et la lie à l'empreinte du modèle (SHA-256 du GGUF, du template de chat et du préfixe exact). Le cache est **optionnel** : si l'un de ces éléments change, il est ignoré sans erreur et la source est relue. Par défaut, le `.mar` ne stocke que l'empreinte du cache ; l'embarquer est un choix (`mar export --with-kv`, avec un avertissement au-delà de 500 Mo). Le SHA-256 prouve que les octets stockés sont intacts, pas qu'un recalcul donnerait les mêmes octets. vLLM n'est pas pris en charge. Détails, schéma binaire et mesures : [docs/KVCACHE.md](docs/KVCACHE.md).
+
+### Fusion locale, révocation et multi-signature
+
+- `mar sync a.mar b.mar -o fusion.mar` fusionne deux fichiers locaux en un **nouveau** fichier. Il n'écrase jamais une entrée, n'utilise pas le réseau, et demande un choix en cas de conflit.
+- `mar export --sign-key k1.key --sign-key k2.key` signe avec plusieurs clés ; `mar verify --trusted-key k1.pub --trusted-key k2.pub --threshold 2` exige deux signatures de confiance distinctes.
+- `mar revoke <cle.pub> --authority-key autorite.key` ajoute une révocation chaînée et signée. Un fichier signé par une clé révoquée est refusé à l'usage ; son intégrité n'est pas touchée.
+
+### Horodatage RFC 3161
+
+`mar anchor-tsa memoire.mar --url <tsa>` écrit `memoire.mar.tsr`, et `mar verify memoire.mar --tsa memoire.mar.tsr` le vérifie contre le manifeste. La TSA par défaut est `https://freetsa.org/tsr`, modifiable par `MAR_TSA_URL`. Les jetons ont été vérifiés avec `openssl ts` sur des réponses produites localement ; aucune TSA réelle n'a été interrogée.
+
+### Fenêtre Auto-Intelligente
+
+`--auto-window` sur `mar chat` et `mar proxy` propose une fenêtre de 2k à 32k tokens selon la tâche. Elle propose ; un `--window-size` explicite l'emporte toujours.
+
+### Application Android (pas encore compilée ni testée sur appareil)
+
+`app-android/` est une application Capacitor avec un runtime Node embarqué. Sa logique est testée ; la compilation de l'APK et le comportement sur appareil ne sont pas vérifiés. Voir [app-android/README-android.md](app-android/README-android.md).
+
 ## Limites honnêtes
 
 * **Le store est sur disque** (`MARDiskStore` : `index.jsonl`, `checkpoints/`, `content/`, lecture à la demande, RAM bornée ; mesuré par `npm run bench:disk` : 100 000 messages, RAM du store d'environ 0,4 Mo après une lecture vérifiée de la fin, environ 3 Mo après lecture de tout l'historique). Il est **mono-écrivain** : un seul processus à la fois par dossier. La première vérification d'une très longue chaîne lit une fois chaque checkpoint (O(profondeur)) ; les tours suivants sont en O(1).
@@ -141,4 +165,5 @@ Le dossier contient `index.md` (vue d'ensemble, verdict), `session-<id>.md` (tou
 * **Le proxy est en HTTP local, sans TLS**, et couvre les API *chat completions* (OpenAI), *messages* (Anthropic) et *generateContent* (Gemini) ; pas l'API *responses* d'OpenAI, ni les lots Anthropic, ni le cache explicite de Gemini. Il est testé contre des faux au niveau du protocole ; il n'a pas été validé ici contre les vrais services, ni sur de vraies sessions Chatbox, Open WebUI ou Cursor. Certains clients hébergés appellent l'API depuis leurs propres serveurs et ne peuvent donc pas atteindre `localhost`.
 * **MAR prouve la cohérence, pas la vérité.** Une chaîne prouve qu'un état n'a pas été altéré. L'auteur demande une signature vérifiée contre une clé que vous connaissez (`--trusted-key`), la fraîcheur une ancre gardée ailleurs, la date un horodatage tiers. Rien de tout cela ne dit que les réponses du modèle sont justes.
 * **Le dossier d'audit est un registre, pas un témoin** : le nom du modèle est celui de la requête, l'entrée est ce que le proxy déclare avoir envoyé.
-* Synchronisation entre appareils, révocation et licences : hors périmètre.
+* **La synchronisation est locale.** `mar sync` fusionne deux fichiers sur une même machine ; il n'y a pas de synchronisation réseau entre appareils. La révocation enregistre la date déclarée par l'autorité : retirer les dernières lignes du journal ne se voit pas sans ancre externe. La licence est hors périmètre.
+* **Le scellement du cache KV n'est pas validé sur un vrai serveur llama.cpp ni sur un vrai modèle** (seulement contre un faux serveur dans la suite de tests). vLLM n'est pas pris en charge. L'interrupteur « KV Cache » de l'application Android et l'option `kvAccel` du proxy n'ont aucun effet tant qu'un moteur n'expose pas son cache.

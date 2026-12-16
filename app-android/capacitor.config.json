@@ -1,0 +1,7 @@
+{
+  "appId": "org.sceaulabs.mar",
+  "appName": "MAR",
+  "webDir": "www",
+  "server": { "androidScheme": "https" },
+  "plugins": { "CapacitorNodeJS": { "nodeDir": "nodejs", "startMode": "manual" } }
+}

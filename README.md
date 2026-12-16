@@ -95,7 +95,7 @@ mar import memory.mar --trusted-key mykey.pub --anchor memory.anchor
 * **External anchor.** `--anchor` (or `mar anchor file.mar`) writes a small text file with the head of every session and the SHA-256 of the `.mar`. Keep it somewhere the file's holder cannot rewrite. `mar verify --anchor` then refuses: a **rollback** (an older valid file: it stops before the anchored head), a **truncation** (an anchored session is missing), and a **different history** (the anchored head is not in the file's chain, even when the chain is perfectly consistent). A file that *extends* the anchor is accepted (it only has more turns); `--strict-anchor` demands the exact anchored bytes. `--head <session>=<hash>` does the same check for one head you noted by hand.
 * **Timestamping the anchor.** An anchor proves *what*, not *when*, until a third party stamps it. With the standard RFC 3161 tools: `openssl ts -query -data memory.anchor -sha256 -cert -no_nonce -out memory.tsq`, send the `.tsq` to a timestamp authority you trust (`curl -H 'Content-Type: application/timestamp-query' --data-binary @memory.tsq <TSA url> -o memory.tsr`), keep the `.tsr`, and check it later with `openssl ts -verify -data memory.anchor -in memory.tsr -CAfile <TSA certificates>`. E-mailing the anchor to yourself or a counterparty, or committing it to a repository, gives a weaker date from the mail server or the forge. MAR does not ship a timestamp client, and these commands were not run here against a live authority.
 * **Container hardening.** The reader refuses: paths with `..` or absolute paths, duplicate entries, local headers that disagree with the central directory, bytes not described by any entry, trailing or leading garbage, abnormal compression ratios (configurable `maxRatio`) and oversized contents, non-canonical JSON (duplicate keys, reordered or re-spaced text) and duplicate sessions. The test suite flips every bit of a signed file, truncates it at every length and appends bytes: all are refused.
-* **What this does not give you.** A signature only proves a key signed. If the private key leaks, the signature means nothing; there is no revocation. An old file with a valid signature is still valid: rollback is detected only against an anchor or a head you kept, or by the local store when you import. The date inside the file (`exportedAt`) is the signer's clock.
+* **What this does not give you.** A signature only proves a key signed. If the private key leaks, the signature means nothing for trust; `mar revoke` records a signed revocation so that files signed by that key are refused for use. The revocation journal is only as trustworthy as the authority that signs it. An old file with a valid signature is still valid: rollback is detected only against an anchor or a head you kept, or by the local store when you import. The date inside the file (`exportedAt`) is the signer's clock.
 
 ## Quick start
 
@@ -134,6 +134,30 @@ mar proxy --anthropic --no-openai              # Anthropic only
 * The memory is MAR's: the history the client re-sends is replaced by the verified context. A conversation whose *earlier* turns contain images or tool calls is forwarded untouched and unremembered (`x-mar-passthrough` says why), rather than silently losing them (`nonTextHistory: 'drop'` changes that choice).
 * **Security**: listens on 127.0.0.1 only, rejects foreign `Host` headers, requires `application/json`, answers CORS preflight only for origins you list. If you configure an API key, add `MAR_ACCESS_TOKEN`, otherwise any local program can spend your key. Plain HTTP, no TLS.
 
+## What's new in 3.0 (optional features, read the limits)
+
+### Optional KV cache sealing
+
+`mar seal-kvcache` captures the KV cache of a document from a local llama.cpp server (slots), wraps the engine's bytes in a MAR envelope and binds it to the model fingerprint (SHA-256 of the GGUF, chat template and exact system prompt). The cache is **optional**: if anything changes, it is ignored without error and the source is re-read. The `.mar` stores only the cache's fingerprint by default; embedding the bytes is opt-in (`mar export --with-kv`, with a warning above 500 MB). The SHA-256 proves the stored bytes are intact, not that a recomputation would produce the same bytes. vLLM is not supported. Details, binary layout and measurements: [docs/KVCACHE.md](docs/KVCACHE.md).
+
+### Local sync, revocation and multi-signature
+
+- `mar sync a.mar b.mar -o merged.mar` merges two local files into a **new** file. It never overwrites an input, needs no network, and asks you to choose on conflict.
+- `mar export --sign-key k1.key --sign-key k2.key` signs with several keys; `mar verify --trusted-key k1.pub --trusted-key k2.pub --threshold 2` requires two distinct trusted signatures.
+- `mar revoke <key.pub> --authority-key authority.key` appends a chained, signed revocation. A file signed by a revoked key is refused for use; its integrity is not affected.
+
+### RFC 3161 timestamp
+
+`mar anchor-tsa memory.mar --url <tsa>` writes `memory.mar.tsr`, and `mar verify memory.mar --tsa memory.mar.tsr` checks it against the manifest. The default TSA is `https://freetsa.org/tsr`, overridable with `MAR_TSA_URL`. Tokens were checked with `openssl ts` against locally produced responses; no live TSA was queried.
+
+### Auto-Intelligent window
+
+`--auto-window` on `mar chat` and `mar proxy` proposes a window between 2k and 32k tokens from the task. It proposes; an explicit `--window-size` always wins.
+
+### Android app (not yet built or run on a device)
+
+`app-android/` is a Capacitor application with an embedded Node runtime. Its logic is tested; the APK build and device behaviour are not verified. See [app-android/README-android.md](app-android/README-android.md).
+
 ## Honest limits
 
 * **The store is on disk** (`MARDiskStore`: `index.jsonl`, `checkpoints/`, `content/`, lazily read, bounded RAM; measured with `npm run bench:disk`: 100,000 messages, store RAM about 0.4 MB after a verified tail read, about 3 MB after reading the whole history). It is **single-writer**: one process at a time per directory. The first verification of a very long chain reads every checkpoint once (O(depth)); later turns are O(1).
@@ -142,7 +166,8 @@ mar proxy --anthropic --no-openai              # Anthropic only
 * **The proxy is plain local HTTP** and covers the OpenAI *chat completions*, Anthropic *messages* and Gemini *generateContent* APIs (not the OpenAI *responses* API, not Anthropic batches or Gemini's explicit caching). It was tested against protocol-level fakes in the test suite; it has not been validated here against the real services, nor against real Chatbox, Open WebUI or Cursor sessions. Some hosted clients call the API from their own servers and therefore cannot reach `localhost` at all.
 * **MAR proves consistency, not truth.** A chain proves a state was not altered. Authorship needs a signature checked against a key you know (`--trusted-key`); freshness needs an anchor you kept elsewhere; the date needs a third-party timestamp. None of it says the model's answers are correct.
 * **The audit folder is a record, not a witness** (see the next section): the model name is the one in the request, the input is what the proxy declares it sent.
-* Cross-device sync, revocation and licensing are out of scope.
+* **Sync is local.** `mar sync` merges two files on one machine. There is no network sync between devices. Revocation records the authority's claimed date: removing the last lines of the journal cannot be detected without an external anchor. Licensing is out of scope.
+* **KV cache sealing is not validated on a real llama.cpp server or real model** (only against a fake server in the test suite). vLLM is not supported. The "KV Cache" toggle of the Android app and the `kvAccel` proxy option have no effect until an engine exposes its cache.
 
 ## The audit folder: see what the AI read and answered
 

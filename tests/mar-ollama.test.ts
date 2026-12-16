@@ -1,3 +1,4 @@
+import { removeTree } from '../src/portable.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -120,7 +121,7 @@ test('reprise après redémarrage via MARStorage : historique relu, rôles et ch
   const r = await b.chat('t', 'après');
   assert.equal(r.checkpoint.depth, 1);
   assert.deepEqual(calls[0].body.messages.map((m: any) => m.content), ['avant', 'écho 1', 'après']);
-  await fs.rm(dir, { recursive: true });
+  removeTree(dir);
 });
 
 test('altération d\'un message ou de son rôle : détectée avant tout appel au moteur', async () => {

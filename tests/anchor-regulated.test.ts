@@ -1,3 +1,4 @@
+import { removeTree } from '../src/portable.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
@@ -29,7 +30,7 @@ test('journal d\'ancrage : ancre, vérifie, détecte réécriture et troncature 
   await fs.writeFile(f, text);
   assert.equal(await log.verify(h2, r2), false);
   await assert.rejects(log.anchor(marHash('trois')), MARAnchorError);
-  await fs.rm(dir, { recursive: true });
+  removeTree(dir);
 });
 
 test('mode régulé : clé trop courte ou absente refusée', () => {
@@ -60,7 +61,7 @@ test('mode régulé : sauvegarde, ancrage, rechargement ; mauvaise clé et alté
   const { store: s2 } = buildStore(6);
   await reg.save(s2.exportState());
   assert.equal(await reg.verifyAnchored(res.receipt), false);
-  await fs.rm(dir, { recursive: true });
+  removeTree(dir);
 });
 
 test('mode régulé : l\'état est figé à l\'appel de save(), pas à la fin de la file', async () => {
@@ -99,7 +100,7 @@ test('mode régulé : l\'état est figé à l\'appel de save(), pas à la fin de
   assert.deepEqual(loaded?.patches, expected.patches);
   assert.deepEqual(loaded?.pointers, expected.pointers);
   assert.equal(loaded?.headHash, expected.headHash);
-  await fs.rm(dir, { recursive: true });
+  removeTree(dir);
 });
 
 test('mode régulé : un état non sérialisable est refusé immédiatement', async () => {
@@ -109,5 +110,5 @@ test('mode régulé : un état non sérialisable est refusé immédiatement', as
   const bad = store.exportState() as unknown as { patches: Record<string, unknown> };
   bad.patches.cycle = bad; // référence circulaire
   await assert.rejects(reg.save(bad as never));
-  await fs.rm(dir, { recursive: true });
+  removeTree(dir);
 });

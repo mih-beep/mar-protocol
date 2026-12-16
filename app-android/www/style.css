@@ -1,0 +1,11 @@
+:root { color-scheme: light dark; --ok:#1a7f37; --bad:#c0392b; --mute:#6b7280; --line:#8884; }
+body { font: 16px/1.45 system-ui, sans-serif; margin: 0; padding: 12px 14px 40px; max-width: 640px; margin-inline: auto; }
+h1 { margin: 4px 0 12px; } h2 { font-size: 1.05rem; margin: 22px 0 8px; }
+section { border-top: 1px solid var(--line); padding-top: 4px; }
+label { display: block; margin: 8px 0; } label.row, .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+input[type=text], input[type=url], input[type=password] { width: 100%; box-sizing: border-box; padding: 10px; margin-top: 4px; font: inherit; }
+input[type=range] { flex: 1; min-width: 160px; } button { padding: 10px 14px; font: inherit; } button.primary { font-weight: 600; }
+.note { color: var(--mute); font-size: .9rem; } .err { color: var(--bad); }
+.dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; } .dot.on { background: var(--ok); } .dot.off { background: var(--bad); }
+.badge { padding: 6px 12px; border-radius: 99px; color: #fff; font-weight: 600; } .badge.green { background: var(--ok); } .badge.red { background: var(--bad); } .badge.gray { background: var(--mute); }
+code { word-break: break-all; }

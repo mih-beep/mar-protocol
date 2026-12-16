@@ -11,6 +11,8 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { byCodepoint } from './portable.js';
+
 
 export interface MARMediaRef { sha256: string; bytes: number; mime?: string; name?: string }
 
@@ -83,7 +85,7 @@ export function marFindMedia(dirs: readonly string[], wanted: readonly MARMediaR
   const walk = (dir: string, depth: number): void => {
     if (depth > 8 || visited >= maxFiles || found.size === wanted.length) return;
     let entries: fs.Dirent[];
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => byCodepoint(a.name, b.name)); } catch { return; }
     for (const e of entries) {
       if (visited >= maxFiles) return;
       const p = path.join(dir, e.name);

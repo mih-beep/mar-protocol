@@ -2,6 +2,44 @@
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les versions suivent le [versionnement sémantique](https://semver.org/lang/fr/).
 
+## [3.0.0] - 2026-12-16
+
+### Ajouté
+
+- **Cache KV scellé** (`src/kvcache.ts`) : enveloppe « MAR-KV » version 2 (magie, longueur d'en-tête en big-endian, en-tête JSON canonique, blob du moteur, SHA-256 final). Empreinte du modèle = SHA-256 du GGUF, du template de chat et du préfixe exact. `marKvCapture`, `marKvResume`, `marKvDecide` (ne lève jamais), `MARKVStore`. Schéma, honnêteté et mesures dans `docs/KVCACHE.md`.
+- **Fichier `.mar` version 3** : `manifest.kv` ne stocke que l'empreinte des caches par défaut ; `--with-kv` embarque les octets (alerte au-delà de 500 Mo). Commandes `mar seal-kvcache`, `mar kvcache-info`, `mar import --kv`.
+- **Adaptateurs** : `MARLlamaCpp` (slots de llama-server, capture et injection, chat avec `cache_prompt`) et `MARVLLM` (chat sans injection de cache, PagedAttention non pris en charge).
+- **Signatures multiples** : `--sign-key` répétable, `--trusted-key` répétable, `--threshold k`, champ `manifest.cosigns`.
+- **Révocation** (`src/revocation.ts`) : journal chaîné signé par une autorité ; `mar revoke`, `--revocations` et `--authority`. La révocation refuse l'usage, pas l'intégrité.
+- **Horodatage RFC 3161** (`src/tsa.ts`) : `mar anchor-tsa`, `mar verify --tsa` et `--tsa-ca`. Requête et lecture DER écrites sans dépendance ; jetons vérifiés avec `openssl ts` sur des réponses produites localement.
+- **Synchronisation locale** (`src/sync.ts`) : `mar sync a.mar b.mar -o fusion.mar`. Écrit toujours un nouveau fichier ; `--on-conflict keep | abort | ask`.
+- **Auto-Intelligent** (`src/autowindow.ts`) : `--auto-window` sur `chat` et `proxy`, et en mode auto dans l'application. Niveaux de 2k à 32k ; propose, n'impose pas.
+- **Proxy et MAROllama** : option `autoWindow`, `captureKVCache`, `onTurn`, `promptEvaluatedTokens`.
+- **Application web** : journal des tours (`GET /api/memory/turns`), génération et téléchargement de l'audit, interrupteur auto.
+- **Exemple de jeu** : `examples/game-npc.ts` (`--fake`, `--bench`) et `docs/GAME.md`.
+- **Application Android** : `app-android/` (Capacitor, TypeScript sans framework), `README-android.md` et `android-overlay/`.
+- `src/portable.ts` (tri déterministe, noms d'entrée POSIX, suppression tolérante à Windows) ; `.gitattributes`.
+
+### Modifié
+
+- `MAROllama` : champs et méthode `callEngine` protégés pour les sous-classes.
+- Un `.mar` sans cache reste en version 2 et reste lisible par la 2.x. Un `.mar` de version 3 est refusé par la 2.x (« version non prise en charge »).
+
+### Corrigé
+
+- Portabilité Windows : listes du système de fichiers triées avant comparaison ; noms d'entrée ZIP POSIX stricts (`\`, `..`, chemins absolus refusés) ; suppression de dossiers avec nouvelles tentatives ; bases SQLite fermées en `finally` (`close()` idempotent) ; tests POSIX-only ignorés sous Windows avec leur raison.
+- CI : `continue-on-error` placé sur le step `npm audit`, et non plus sur le job `audit`.
+- Tests : fuzz de `file-security` sur un échantillon déterministe (suite complète : environ 20 s en local, 249 tests).
+- Exemple de jeu : `--bench` sans `--depth` plantait ; corrigé.
+
+### Limites
+
+- Le scellement KV n'a été testé que contre un faux llama-server. Pas de vrai GGUF, pas de vrai llama-server dans cette version.
+- Horodatage : aucun service TSA réel n'a été interrogé.
+- Application Android : la logique est testée, l'APK n'a pas été compilé et l'application n'a pas été exécutée sur appareil. Sur Node 18 (runtime embarqué), `node:sqlite` est indisponible : le mode RAG « Léger » est donc grisé. Le mode « Sémantique » n'est pas câblé.
+- Les mesures du jeu ne reproduisent pas les chiffres de la spécification initiale (80 Mo et 60 ms pour 10 000 PNJ) ; voir `docs/GAME.md`.
+- La synchronisation est locale ; pas de synchronisation réseau entre appareils. La révocation ne prouve pas la date de révocation sans ancre externe.
+
 ## [2.1.0] - 2026-12-15
 
 ### Ajouté

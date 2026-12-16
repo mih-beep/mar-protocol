@@ -7,6 +7,8 @@
  */
 import * as crypto from 'node:crypto';
 import * as zlib from 'node:zlib';
+import { isSafeEntryName } from './portable.js';
+
 
 export class MARZipError extends Error {
   constructor(message: string) { super(message); this.name = 'MARZipError'; }
@@ -32,8 +34,9 @@ const DOS_TIME = 0;
 const DOS_DATE = (0 << 9) | (1 << 5) | 1; // 1980-01-01 : sortie reproductible
 
 const NAME_RE = /^[A-Za-z0-9._\-][A-Za-z0-9._\-/]{0,200}$/;
+/** Noms POSIX uniquement : `\\`, chemins absolus, lettres de lecteur et `..` sont refusés (Zip Slip), jamais « normalisés ». */
 function checkName(name: string): void {
-  if (!NAME_RE.test(name) || name.split('/').some((p) => p === '..' || p === '.' || p === '') || name.endsWith('/')) throw new MARZipError(`nom d'entrée refusé : ${JSON.stringify(name.slice(0, 80))}`);
+  if (!NAME_RE.test(name) || !isSafeEntryName(name)) throw new MARZipError(`nom d'entrée refusé : ${JSON.stringify(name.slice(0, 80))}`);
 }
 
 export interface MARZipEntry { name: string; data: Uint8Array }

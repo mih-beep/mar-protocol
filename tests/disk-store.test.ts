@@ -1,3 +1,4 @@
+import { removeTree } from '../src/portable.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -31,7 +32,7 @@ test('store disque : scelle, rouvre, relit, vérifie ; mêmes résultats que le 
   assert.equal(reopened.verifiedHead('a')!.depth, 11);
   assert.deepEqual(reopened.fullHistory('a'), mem.fullHistory('a'));
   assert.equal(reopened.stats().checkpoints, 12);
-  fs.rmSync(dir, { recursive: true });
+  removeTree(dir);
 });
 
 test('store disque : lecture paresseuse, caches bornés', () => {
@@ -47,7 +48,7 @@ test('store disque : lecture paresseuse, caches bornés', () => {
   r.fullHistory('a'); // relit les 300 lots
   assert.ok(r.stats().cachedCheckpoints <= 16);
   assert.ok(r.stats().cachedContentBytes <= 2000);
-  fs.rmSync(dir, { recursive: true });
+  removeTree(dir);
 });
 
 test('store disque : contenu, checkpoint ou fichier de têtes altérés sont détectés', () => {
@@ -74,7 +75,7 @@ test('store disque : contenu, checkpoint ou fichier de têtes altérés sont dé
   seal(new MARDiskStore({ dir: dir3, durable: false }), 'a', 3);
   fs.writeFileSync(path.join(dir3, 'heads.json'), '{ pas du json');
   assert.throws(() => new MARDiskStore({ dir: dir3 }), ContentStoreError);
-  for (const d of [dir, dir2, dir3]) fs.rmSync(d, { recursive: true });
+  for (const d of [dir, dir2, dir3]) removeTree(d);
 });
 
 test('store disque : branche, parent manquant et contenu incohérent refusés, rien n\'est écrit', () => {
@@ -92,7 +93,7 @@ test('store disque : branche, parent manquant et contenu incohérent refusés, r
   assert.throws(() => s.onSeal(orphan1, ['w']), ContentStoreError); // parent absent
   assert.equal(files(dir, 'checkpoints').length, before);
   void orphan0;
-  fs.rmSync(dir, { recursive: true });
+  removeTree(dir);
 });
 
 test('store disque : MAC (hmacKey) refuse un checkpoint ou des têtes modifiés / une mauvaise clé', () => {
@@ -107,7 +108,7 @@ test('store disque : MAC (hmacKey) refuse un checkpoint ou des têtes modifiés 
   const cpFile = files(dir, 'checkpoints').find((f) => f.includes(head.hash))!;
   fs.writeFileSync(cpFile, JSON.stringify({ cp: head }));
   assert.throws(() => new MARDiskStore({ dir, hmacKey: KEY }), ContentStoreError);
-  fs.rmSync(dir, { recursive: true });
+  removeTree(dir);
 });
 
 test('store disque : reprise après arrêt brutal (têtes perdues ou en retard sur le journal)', () => {
@@ -125,7 +126,7 @@ test('store disque : reprise après arrêt brutal (têtes perdues ou en retard s
   const newer = r.headOf('a')!.hash;
   fs.writeFileSync(path.join(dir, 'heads.json'), old);
   assert.equal(new MARDiskStore({ dir }).headOf('a')!.hash, newer);
-  fs.rmSync(dir, { recursive: true });
+  removeTree(dir);
 });
 
 test('store disque : sessions séparées, vérification globale, et branché sur MAROllama', async () => {
@@ -149,5 +150,5 @@ test('store disque : sessions séparées, vérification globale, et branché sur
   fs.writeFileSync(files(dir, 'content').find((f) => f.includes(h.hash))!, JSON.stringify(['a', 'b']));
   const bad = marVerifyAll(new MARDiskStore({ dir }), { deep: true });
   assert.deepEqual(bad.map((r) => [r.tab, r.ok]), [['avocat', false], ['medecin', true]]);
-  fs.rmSync(dir, { recursive: true });
+  removeTree(dir);
 });

@@ -114,7 +114,12 @@ export class MARLocalRag implements MAR_RAG_Interface {
     return { passages: Number(p.n), sessions: Number(s.n) };
   }
 
+  private closed = false;
+
+  /** Idempotent : un test peut fermer dans son corps et de nouveau dans un `finally`. */
   public close(): void {
+    if (this.closed) return;
+    this.closed = true;
     this.db.close();
   }
 }

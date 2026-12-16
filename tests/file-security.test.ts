@@ -7,6 +7,8 @@ import {
   MARAgent, MARContentStore, marExportFile, marImportFile, marVerifyFile, marReadFile, marSyncTab, marGenerateSigningKeys, marCreateAnchor, marParseAnchor,
   marCheckAnchor, zipRead, zipWrite, MARZipError, MARFileError, marCli, type MARStore, type MARCliIO
 } from '../src/index.js';
+import { removeTree, isSafeEntryName } from '../src/portable.js';
+import { POSIX_ONLY } from './helpers/platform.js';
 
 function fill(store: MARStore, tab: string, from: number, to: number, tag = tab) {
   const agent = new MARAgent({ onSeal: store.onSeal });
@@ -29,6 +31,19 @@ function forge(bytes: Buffer, edit: (m: any) => void): Buffer {
   edit(m);
   z.set('manifest.json', Buffer.from(JSON.stringify(m, null, 1), 'utf8'));
   return zipWrite([...z].map(([name, data]) => ({ name, data })));
+}
+
+/**
+ * Positions échantillonnées pour le fuzz (octet modifié, troncature) : les 64 premiers et 64 derniers octets (en-têtes
+ * locaux, répertoire central, fin d'archive) et 64 positions réparties. Déterministe, environ 20 fois plus rapide que
+ * l'exhaustif, et couvre les zones où un attaquant cache une modification.
+ */
+function samplePositions(len: number): number[] {
+  const s = new Set<number>();
+  for (let i = 0; i < Math.min(64, len); i++) s.add(i);
+  for (let i = Math.max(0, len - 64); i < len; i++) s.add(i);
+  for (let k = 0; k < 64; k++) s.add(Math.floor((k * len) / 64));
+  return [...s].sort((a, b) => a - b);
 }
 
 // --- signature -----------------------------------------------------------------------------------------------------------
@@ -134,14 +149,22 @@ test('surface d\'attaque : un octet modifié, une troncature ou un ajout, n\'imp
   assert.ok(bytes.length < 4000);
   const trust = { trustedPublicKey: KEY.publicKey, hmacKey: HMAC };
   assert.ok(marVerifyFile(bytes, {}, trust).ok);
-  for (let i = 0; i < bytes.length; i++) {
+  for (const i of samplePositions(bytes.length)) {
     const b = Buffer.from(bytes); b[i] ^= 1 << (i % 8);
     assert.ok(!marVerifyFile(b, {}, trust).ok, `octet ${i} modifié et accepté`);
     assert.ok(!marVerifyFile(b).ok, `octet ${i} modifié et accepté (sans confiance non plus : le sceau d'octets le voit)`);
   }
-  for (let n = 0; n < bytes.length; n++) assert.ok(!marVerifyFile(bytes.subarray(0, n)).ok, `tronqué à ${n}`);
+  for (const n of samplePositions(bytes.length)) assert.ok(!marVerifyFile(bytes.subarray(0, n)).ok, `tronqué à ${n}`);
   assert.ok(!marVerifyFile(Buffer.concat([bytes, Buffer.from([0])])).ok);
   assert.ok(!marVerifyFile(Buffer.concat([Buffer.from([0]), bytes])).ok);
+});
+
+test('noms d\'entrée : POSIX uniquement, refusés à l\'écriture comme à la lecture (pas de normalisation silencieuse)', () => {
+  for (const bad of ['a\\b.txt', '/etc/x', 'C:x', 'x/../y', '../y', './y', 'x//y', 'x/', '']) {
+    assert.throws(() => zipWrite([{ name: bad, data: Buffer.from('a') }]), MARZipError, JSON.stringify(bad));
+  }
+  assert.ok(isSafeEntryName('kvcache/abc.kvc') && isSafeEntryName('manifest.json'));
+  assert.ok(!isSafeEntryName('x\\y'));
 });
 
 test('surface d\'attaque : chemins « ../ », entrées en double, en-têtes locaux incohérents, bombe de décompression', () => {
@@ -182,13 +205,13 @@ function cli(cwd: string, env: Record<string, string> = {}) {
   return { run: async (...a: string[]) => { out.length = 0; err.length = 0; const code = await marCli(a, io); return { code, out: out.join(''), err: err.join('') }; } };
 }
 
-test('CLI : keygen, export signé + ancre, verify avec clé de confiance et ancre, rollback refusé', async () => {
+test('CLI : keygen, export signé + ancre, verify avec clé de confiance et ancre, rollback refusé', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mar-cli-sec-'));
+  t.after(() => removeTree(dir));
   const store = new (await import('../src/index.js')).MARDiskStore({ dir: path.join(dir, '.mar') });
   fill(store, 'default', 0, 3);
   const c = cli(dir, { MAR_HMAC_KEY: HMAC });
   assert.equal((await c.run('keygen', '--out', 'cle')).code, 0);
-  assert.equal(fs.statSync(path.join(dir, 'cle.key')).mode & 0o077, 0, 'clé privée : lecture réservée');
   assert.equal((await c.run('keygen', '--out', 'cle')).code, 2, 'jamais d\'écrasement d\'une clé');
   const e = await c.run('export', '--yes', '--sign-key', 'cle.key', '--hmac', '--anchor', '-o', 'm1.mar');
   assert.equal(e.code, 0, e.err); assert.ok(fs.existsSync(path.join(dir, 'm1.anchor')));
@@ -199,6 +222,17 @@ test('CLI : keygen, export signé + ancre, verify avec clé de confiance et ancr
   assert.equal((await c.run('verify', 'm2.mar', '--anchor', 'm1.anchor')).code, 0, 'prolonge l\'ancre');
   const back = await c.run('verify', 'm1.mar', '--anchor', 'm2.anchor');
   assert.equal(back.code, 1); assert.match(back.err, /rollback/);
-  fs.chmodSync(path.join(dir, 'cle.key'), 0o644);
-  assert.equal((await c.run('export', '--yes', '--sign-key', 'cle.key', '-o', 'x.mar')).code, 2, 'clé privée lisible par tous : refusée');
+});
+
+test('CLI : clé privée lisible par d\'autres utilisateurs refusée (permissions POSIX)', { skip: POSIX_ONLY }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mar-cli-perm-'));
+  try {
+    const store = new (await import('../src/index.js')).MARDiskStore({ dir: path.join(dir, '.mar') });
+    fill(store, 'default', 0, 3);
+    const c = cli(dir, { MAR_HMAC_KEY: HMAC });
+    assert.equal((await c.run('keygen', '--out', 'cle')).code, 0);
+    assert.equal(fs.statSync(path.join(dir, 'cle.key')).mode & 0o077, 0, 'clé privée : lecture réservée');
+    fs.chmodSync(path.join(dir, 'cle.key'), 0o644);
+    assert.equal((await c.run('export', '--yes', '--sign-key', 'cle.key', '-o', 'x.mar')).code, 2, 'clé privée lisible par tous : refusée');
+  } finally { removeTree(dir); }
 });

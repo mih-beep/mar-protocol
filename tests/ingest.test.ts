@@ -1,3 +1,4 @@
+import { removeTree } from '../src/portable.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -79,7 +80,7 @@ test('ingestion : 50 pages scellées en lots vérifiables, empreinte du fichier,
   fs.writeFileSync(path.join(dir, 'vide.txt'), '  \n\n ');
   await assert.rejects(ing.ingestFile(path.join(dir, 'vide.txt')), /vide/);
   assert.throws(() => new MARDocumentIngester({ store, library: '../etc' }), MARIngestError);
-  fs.rmSync(dir, { recursive: true });
+  removeTree(dir);
 });
 
 test('ingestion + RAG : un passage du fichier est retrouvé, vérifié, et envoyé au modèle comme source', async () => {
@@ -100,7 +101,7 @@ test('ingestion + RAG : un passage du fichier est retrouvé, vérifié, et envoy
   // après redémarrage, le document est toujours là, sur disque
   const reopened = new MARDiskStore({ dir: path.join(dir, 'mar') });
   assert.equal(reopened.fullHistory('lib-contrats').length, r.chunks);
-  fs.rmSync(dir, { recursive: true });
+  removeTree(dir);
 });
 
 test('isolation : un agent ne peut citer ni la conversation d\'un autre, ni une bibliothèque non déclarée', async () => {

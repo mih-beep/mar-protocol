@@ -15,7 +15,8 @@ import * as http from 'node:http';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { MAROllama, MARContentStore, MARStorage, marExportArchive, marVerifyArchive, marExportFile, marImportFile, marVerifyFile, marScanStore, MARMediaStore, MAROpenAIProxy, MARFileError, decodeMessage, assertWindowSize, checkWindowSize, MAR_DEFAULT_WINDOW, MAR_MIN_WINDOW, MAR_MAX_WINDOW, type MAR_RAG_Interface } from '../src/index.js';
+import { MAROllama, MARContentStore, MARStorage, marExportArchive, marVerifyArchive, marExportFile, marImportFile, marVerifyFile, marScanStore, MARMediaStore, MAROpenAIProxy, MARFileError, MARTurnLog, marBuildAudit, marWriteAudit, marVerifyAudit, marReadFile, marRedactBinary, marSuggestWindow, zipWrite, decodeMessage, assertWindowSize, checkWindowSize, MAR_DEFAULT_WINDOW, MAR_MIN_WINDOW, MAR_MAX_WINDOW, type MAR_RAG_Interface } from '../src/index.js';
+import * as fs from 'node:fs';
 import { ModelLibrary, ModelError } from './models.js';
 
 export interface AppOptions {
@@ -34,6 +35,8 @@ export interface AppOptions {
   proxyUpstream?: string;
   /** Clé de l'API cible, lue de l'environnement (jamais saisie dans la page, jamais renvoyée par l'API). */
   proxyApiKey?: string;
+  /** Mode Auto-Intelligent : propose la fenêtre de chaque tour (le curseur, s'il est touché, l'emporte). */
+  autoWindow?: boolean;
 }
 
 const SESSION_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -51,6 +54,8 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
   const library = new ModelLibrary(opts.dataDir, opts.maxModelBytes);
   const html = await fsp.readFile(path.join(HERE, 'public', 'index.html'));
 
+  /** Journal des tours (Glass Box) : ce que le modèle a réellement reçu et répondu, chaîné par empreintes. */
+  const turnLog = new MARTurnLog(path.join(opts.dataDir, 'turns'));
   const titles = new Map<string, string>();
   const titleOf = (id: string): string => {
     if (!titles.has(id)) {
@@ -178,6 +183,40 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
           return send(res, 200, { sessions: scan.sessions.length, messages: scan.messages, media: scan.media.length, images: scan.images });
         } catch (err) { return send(res, err instanceof MARFileError ? 404 : 409, { error: (err as Error).message }); }
       }
+      // --- Glass Box : journal des tours et audit ---
+      if (method === 'GET' && url.pathname === '/api/memory/turns') {
+        const session = url.searchParams.get('session') ?? '';
+        if (!SESSION_RE.test(session)) return send(res, 400, { error: 'identifiant de session invalide' });
+        const chain = turnLog.verify(session);
+        const turns = chain.ok ? turnLog.list(session).map((t) => ({ seq: t.seq, ts: t.ts, model: t.model ?? null, question: t.question, answer: t.output.text, sent: [...(t.input.system ? [{ role: 'system', content: String(t.input.system) }] : []), ...t.input.context.map((m) => ({ role: m.role, content: m.content })), { role: 'user', content: t.question }], windowSize: t.input.windowSize, checkpoint: t.checkpointHash, inputHash: t.inputHash, outputHash: t.outputHash, sealed: t.sealed })) : [];
+        return send(res, 200, { session, ok: chain.ok, ...(chain.ok ? {} : { error: chain.error, at: chain.at }), turns });
+      }
+      if (method === 'POST' && url.pathname === '/api/memory/audit') {
+        try {
+          const out = await marExportFile(store, { sessions: 'all', agent: 'assistant', media, includeMedia: false });
+          const dir = path.join(opts.dataDir, 'exports');
+          await fsp.mkdir(dir, { recursive: true });
+          const marPath = path.join(dir, 'memoire.mar');
+          await fsp.writeFile(marPath, out.bytes);
+          const turns = new Map(turnLog.sessions().map((s) => [s, turnLog.list(s)]));
+          const audit = marBuildAudit(marReadFile(out.bytes), out.bytes, turns, { fileName: 'memoire.mar' });
+          const auditDir = path.join(dir, 'memoire.audit');
+          fs.rmSync(auditDir, { recursive: true, force: true });
+          marWriteAudit(auditDir, audit);
+          const v = marVerifyAudit(auditDir, out.bytes);
+          return send(res, 200, { ok: v.ok, ...(v.ok ? {} : { error: v.error }), file: marPath, auditDir, turns: audit.summary.turns, journaled: audit.summary.journaled, files: ['index.md', ...[...audit.files.keys()].filter((f) => f !== 'index.md'), 'audit.manifest.json'] });
+        } catch (err) { return send(res, err instanceof MARFileError ? 404 : 409, { error: `audit refusé : ${(err as Error).message}` }); }
+      }
+      if (method === 'GET' && url.pathname === '/api/memory/audit.zip') {
+        const dir = path.join(opts.dataDir, 'exports', 'memoire.audit');
+        if (!fs.existsSync(dir)) return send(res, 404, { error: "aucun audit : cliquez d'abord sur « Exporter l'audit »" });
+        const entries: { name: string; data: Buffer }[] = [];
+        const walk = (d: string, rel: string): void => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { if (f.isDirectory()) walk(path.join(d, f.name), `${rel}${f.name}/`); else entries.push({ name: `memoire.audit/${rel}${f.name}`, data: fs.readFileSync(path.join(d, f.name)) }); } };
+        walk(dir, '');
+        const zip = zipWrite(entries);
+        res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="memoire.audit.zip"', 'content-length': String(zip.length), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        return void res.end(zip);
+      }
       if (method === 'GET' && url.pathname === '/api/memory/export') {
         const all = url.searchParams.get('all') === '1';
         const session = url.searchParams.get('session') ?? '';
@@ -267,6 +306,8 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         if (model.length === 0 || model.length > 200) return send(res, 400, { error: 'modèle manquant' });
         if (message.length === 0 || message.length > MAX_MESSAGE_CHARS) return send(res, 400, { error: `message vide ou trop long (max ${MAX_MESSAGE_CHARS})` });
         let windowSize = opts.windowSize;
+        const auto = b.auto === true && b.windowSize === undefined && opts.autoWindow !== false;
+        if (auto) windowSize = marSuggestWindow({ text: message, documents: 0, history: (store.headOf(session)?.depth ?? -1) + 1 }).windowSize;
         if (b.windowSize !== undefined) {
           try { windowSize = assertWindowSize(b.windowSize); } catch (err) { return send(res, 400, { error: (err as Error).message }); }
         }
@@ -275,7 +316,13 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         try {
           // Une instance par requête : elle repart de la tête du store, jamais d'un état d'agent périmé.
           const warnings: string[] = [];
-          const mar = new MAROllama({ model, baseUrl: opts.ollamaUrl, windowSize, rag: opts.rag, store, fetch: doFetch, onWarning: (w) => warnings.push(w) });
+          const mar = new MAROllama({ model, baseUrl: opts.ollamaUrl, windowSize, rag: opts.rag, store, fetch: doFetch, onWarning: (w) => warnings.push(w),
+            onTurn: (e) => { // Glass Box : l'entrée réellement envoyée, la sortie, le checkpoint, le modèle
+              const ctx = e.sent.slice(e.sent.length - e.contextCount - 1, -1).map((m) => ({ role: m.role, content: m.content, origin: 'recent' as const }));
+              turnLog.append({ session: e.tabId, ts: new Date().toISOString(), dialect: 'direct', model: e.model, parentHash: e.parentHash, checkpointHash: e.checkpoint.hash, question: e.userText,
+                input: { system: e.sent[0]?.role === 'system' ? marRedactBinary(e.sent[0].content) : null, context: ctx, tail: { role: 'user', content: e.userText }, windowSize: e.windowSize, ...(e.rag ? { rag: e.rag } : {}) },
+                output: { text: e.reply, toolCalls: [] } });
+            } });
           const turn = await mar.chat(session, message);
           titleOf(session);
           let saved = true;

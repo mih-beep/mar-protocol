@@ -22,6 +22,9 @@ import { MARContentStore } from '../content-store.js';
 import { marSyncTab, type MARStore } from '../store.js';
 import { MARDocumentIngester, MAR_DEFAULT_LIBRARY, type MARIngestResult } from '../ingest.js';
 import type { MARCheckpoint } from '../mar-core.js';
+import * as fs from 'node:fs';
+import { marSuggestWindow } from '../autowindow.js';
+import { marKvCapture, type MARKVEngine, type MARKVStore } from '../kvcache.js';
 import {
   MARRagError, MAR_DEFAULT_WINDOW, assertWindowSize, checkWindowSize, marBuildContext,
   type MARHardware, type MAR_RAG_Interface, type MARRagReport
@@ -41,6 +44,18 @@ export class MAROllamaError extends Error {
   }
 }
 
+/** Ce qu'un tour a réellement envoyé et reçu : de quoi tenir un journal des tours (Glass Box). */
+export interface MAROllamaTurnEvent {
+  tabId: string; userText: string;
+  /** Messages envoyés au moteur, dans l'ordre (système, contexte reconstruit, question). */
+  sent: { role: string; content: string }[];
+  /** Nombre de messages de contexte (hors système et question). */
+  contextCount: number;
+  windowSize: number; reply: string;
+  checkpoint: MARCheckpoint; parentHash: string | null;
+  rag?: { returned: number; verified: number; unverified: number; rejected: number };
+  model: string;
+}
 export interface MAROllamaOptions<S extends MARStore = MARContentStore> {
   /** Nom du modèle Ollama (ex. « llama3.2 »). Obligatoire. */
   model: string;
@@ -73,6 +88,10 @@ export interface MAROllamaOptions<S extends MARStore = MARContentStore> {
   libraries?: readonly string[];
   /** Agent partagé (par exemple un seul pour tout le serveur) : évite de rétablir l'onglet à chaque instance. Il doit sceller dans `store`. */
   agent?: MARAgent;
+  /** Mode Auto-Intelligent : propose la fenêtre de chaque tour selon la tâche (voir `marSuggestWindow`). Un `windowSize` explicite l'emporte : il désactive la proposition. */
+  autoWindow?: boolean;
+  /** Appelé après chaque tour scellé (une exception n'interrompt pas le tour : elle est signalée par `onWarning`). */
+  onTurn?: (event: MAROllamaTurnEvent) => void;
   /** Marge de tokens laissée à la réponse quand `num_ctx` est fixé automatiquement. Défaut : 1024. */
   replyReserveTokens?: number;
   /** Message système envoyé à chaque appel. Il n'est pas scellé : il appartient à la configuration, pas à la mémoire. */
@@ -87,6 +106,14 @@ export interface MAROllamaOptions<S extends MARStore = MARContentStore> {
   select?: (history: readonly MAROllamaMessage[], budgetTokens: number) => MAROllamaMessage[];
   /** Pour les tests ou un proxy : remplace `fetch`. */
   fetch?: typeof fetch;
+  /**
+   * Capture du cache KV à l'ingestion (MAR v3). L'API d'Ollama n'expose PAS l'état interne du modèle : il faut un moteur qui le fait
+   * (`kvEngine`, par exemple `MARLlamaServerKV`) et un dossier de caches (`kvStore`). Sans les deux, `captureKVCache` lève à la construction.
+   * Seuls les fichiers texte (.txt, .md) sont capturés. Une capture qui échoue n'empêche jamais l'ingestion : voir `lastKVError`.
+   */
+  captureKVCache?: boolean;
+  kvEngine?: MARKVEngine;
+  kvStore?: MARKVStore;
 }
 
 export interface MAROllamaTurn {
@@ -95,6 +122,8 @@ export interface MAROllamaTurn {
   /** Tokens du prompt, tels que mesurés par Ollama (undefined si non rapportés). */
   promptTokens?: number;
   completionTokens?: number;
+  /** Tokens réellement prefillés (llama.cpp : `timings.prompt_n`). Tombe à quelques tokens si le cache KV a été réinjecté. */
+  promptEvaluatedTokens?: number;
   /** Messages envoyés au modèle / messages en mémoire avant ce tour. */
   contextMessages: number;
   totalMessages: number;
@@ -139,20 +168,32 @@ export function decodeMessage(sealed: string): MAROllamaMessage {
 export class MAROllama<S extends MARStore = MARContentStore> {
   public readonly store: S;
   public readonly agent: MARAgent;
-  private readonly model: string;
-  private readonly baseUrl: string;
+  protected readonly model: string;
+  protected readonly baseUrl: string;
   private readonly budget: number;
-  private readonly system?: string;
-  private readonly ollamaOptions: Record<string, unknown>;
-  private readonly timeoutMs: number;
+  protected readonly system?: string;
+  protected readonly ollamaOptions: Record<string, unknown>;
+  protected readonly timeoutMs: number;
   private readonly select: (h: readonly MAROllamaMessage[], b: number) => MAROllamaMessage[];
-  private readonly doFetch: typeof fetch;
+  protected readonly doFetch: typeof fetch;
   private readonly rag?: MAR_RAG_Interface;
   private readonly recentMessages: number;
   private readonly allowUnverifiedRag: boolean;
   private readonly libraries: string[];
   public readonly windowSize: number;
   private readonly busy = new Set<string>();
+  protected captureKV: boolean;
+  protected kvEngine?: MARKVEngine;
+  protected kvStore?: MARKVStore;
+  /** Dernière erreur de capture KV (l'ingestion, elle, a réussi). */
+  public lastKVError?: string;
+  private readonly autoWin: boolean;
+  private readonly warn: (m: string) => void;
+  private readonly onTurn?: (event: MAROllamaTurnEvent) => void;
+  /** Dernière fenêtre utilisée (utile en mode auto). */
+  public lastWindow: number;
+  /** Identifiants (SHA-256) des caches capturés par cette instance. */
+  public readonly kvCaptured: string[] = [];
 
   constructor(options: MAROllamaOptions<S>) {
     if (typeof options?.model !== 'string' || options.model.length === 0) throw new MAROllamaError('`model` est obligatoire');
@@ -172,6 +213,13 @@ export class MAROllama<S extends MARStore = MARContentStore> {
     }
     this.ollamaOptions = { ...(options.ollamaOptions ?? {}) };
     if (explicit && this.ollamaOptions.num_ctx === undefined) this.ollamaOptions.num_ctx = this.budget + (options.replyReserveTokens ?? 1024);
+    this.onTurn = options.onTurn;
+    this.warn = options.onWarning ?? ((m) => console.warn(`[MAR] ${m}`));
+    this.autoWin = options.autoWindow === true && options.windowSize === undefined && options.budgetTokens === undefined;
+    this.lastWindow = this.budget;
+    this.captureKV = options.captureKVCache === true;
+    this.kvEngine = options.kvEngine; this.kvStore = options.kvStore;
+    if (this.captureKV && (!this.kvEngine || !this.kvStore)) throw new MAROllamaError('`captureKVCache` demande `kvEngine` et `kvStore` : Ollama seul n\'expose pas le cache KV');
     this.rag = options.rag;
     this.recentMessages = options.recentMessages ?? 2;
     if (!Number.isSafeInteger(this.recentMessages) || this.recentMessages < 0) throw new MAROllamaError('`recentMessages` doit être un entier positif ou nul');
@@ -193,7 +241,20 @@ export class MAROllama<S extends MARStore = MARContentStore> {
     const ingester = new MARDocumentIngester({ store: this.store, library, chunkTokens: options.chunkTokens, agent: this.agent });
     const result = await ingester.ingestFile(filePath, { force: options.force });
     if (!this.libraries.includes(library)) this.libraries.push(library);
+    if (this.captureKV && !result.skipped) await this.captureKVFor(filePath);
     return result;
+  }
+
+  private async captureKVFor(filePath: string): Promise<void> {
+    try {
+      if (!/\.(txt|md)$/i.test(filePath)) throw new Error('capture KV : seuls les fichiers .txt et .md sont pris en charge');
+      const buf = fs.readFileSync(filePath);
+      const text = buf.toString('utf8');
+      if (!Buffer.from(text, 'utf8').equals(buf)) throw new Error('capture KV : le fichier n\'est pas de l\'UTF-8 valide');
+      const { bytes } = await marKvCapture(this.kvEngine!, { kind: 'text', text });
+      this.kvCaptured.push(this.kvStore!.put(bytes));
+      this.lastKVError = undefined;
+    } catch (err) { this.lastKVError = (err as Error).message; }
   }
 
   /** Historique de l'onglet, relu et revérifié (chaîne et racines Merkle), rôles compris. Lève si le store est altéré. */
@@ -210,6 +271,8 @@ export class MAROllama<S extends MARStore = MARContentStore> {
     try {
       // Reprise : l'agent est resynchronisé sur la tête du store, dont la chaîne vient d'être vérifiée.
       marSyncTab(this.agent, this.store, tabId);
+      const budget = this.autoWin ? marSuggestWindow({ text: userText, documents: this.libraries.length, history: (this.store.headOf(tabId)?.depth ?? -1) + 1 }).windowSize : this.budget;
+      this.lastWindow = budget;
       let ragReport: MAROllamaTurn['rag'];
       let history: MAROllamaMessage[];
       let context: MAROllamaMessage[];
@@ -218,7 +281,7 @@ export class MAROllama<S extends MARStore = MARContentStore> {
         let built;
         try {
           built = await marBuildContext({
-            store: this.store, tabId, userText, windowSize: this.budget, rag: this.rag, recentMessages: this.recentMessages,
+            store: this.store, tabId, userText, windowSize: budget, rag: this.rag, recentMessages: this.recentMessages,
             allowUnverified: this.allowUnverifiedRag, libraries: this.libraries
           });
         } catch (err) {
@@ -229,14 +292,14 @@ export class MAROllama<S extends MARStore = MARContentStore> {
         ragReport = built.rag;
       } else {
         history = this.history(tabId);
-        context = this.select(history, this.budget);
+        context = this.select(history, budget);
       }
       const messages = [
         ...(this.system ? [{ role: 'system', content: this.system }] : []),
         ...context,
         { role: 'user', content: userText }
       ];
-      const reply = await this.callOllama(messages);
+      const reply = await this.callEngine(messages);
 
       // Le moteur a répondu : on scelle les deux messages d'un coup. En cas d'échec, rien ne reste en attente.
       const headBefore = this.agent.getHead(tabId);
@@ -244,11 +307,18 @@ export class MAROllama<S extends MARStore = MARContentStore> {
         this.agent.addMessage(tabId, encodeMessage({ role: 'user', content: userText }));
         this.agent.addMessage(tabId, encodeMessage({ role: 'assistant', content: reply.text }));
         const checkpoint = this.agent.createMemoryCheckpoint(tabId, userText.slice(0, 60));
+        if (this.onTurn) {
+          try {
+            this.onTurn({ tabId, userText, sent: messages, contextCount: context.length, windowSize: budget, reply: reply.text, checkpoint, parentHash: headBefore?.hash ?? null, model: this.model,
+              ...(ragReport ? { rag: { returned: ragReport.returned, verified: ragReport.verified, unverified: ragReport.unverified, rejected: ragReport.rejected.length } } : {}) });
+          } catch (err) { (this.warn)(`journal des tours : ${(err as Error).message}`); }
+        }
         return {
           text: reply.text,
           checkpoint,
           promptTokens: reply.promptTokens,
           completionTokens: reply.completionTokens,
+          ...(reply.promptEvaluatedTokens !== undefined ? { promptEvaluatedTokens: reply.promptEvaluatedTokens } : {}),
           contextMessages: context.length,
           // avec un RAG l'historique n'est pas relu en entier : estimation à 2 messages par échange (ce que scelle cet adaptateur)
           totalMessages: this.rag ? ((this.store.headOf(tabId)?.depth ?? -1) + 1) * 2 : history.length,
@@ -264,7 +334,7 @@ export class MAROllama<S extends MARStore = MARContentStore> {
     }
   }
 
-  private async callOllama(messages: { role: string; content: string }[]) {
+  protected async callEngine(messages: { role: string; content: string }[]): Promise<{ text: string; promptTokens?: number; completionTokens?: number; promptEvaluatedTokens?: number }> {
     let res: Response;
     try {
       res = await this.doFetch(`${this.baseUrl}/api/chat`, {

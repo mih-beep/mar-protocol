@@ -77,3 +77,38 @@ Ce qui suit décrit le comportement réel de cette version, sans extrapolation :
 - **Modèle** : `modelFingerprint` (option de `MARAgent`) est informatif. Il n'entre ni dans le hash d'un checkpoint ni dans sa vérification : un checkpoint n'est pas lié cryptographiquement à un modèle.
 - **Authenticité** : sans `hmacKey`, un fichier peut être réécrit et recalculé. Avec `hmacKey`, l'authenticité repose sur la clé.
 - **Durabilité** : le fsync du répertoire est exécuté sur POSIX. Sous Windows il ne l'est pas, et la durabilité du renommage n'est pas garantie.
+
+## 8. Extensions de format (2.x et 3.0)
+
+Le préfixe `MAR/1.1` et le format des checkpoints ne changent pas. Les extensions ci-dessous s'ajoutent autour du noyau.
+
+### 8.1 Fichier `.mar` : versions 2 et 3
+
+- Un `.mar` sans cache KV reste en **version 2** (`MAR_FILE_VERSION = 2`).
+- Un `.mar` qui référence des caches KV passe en **version 3** : `manifest.kv` liste les caches, et `kvcache/<sha256>.kvc` existe seulement si le cache est embarqué (opt-in). Un lecteur 2.x refuse un fichier de version 3 ; un lecteur 3.0 refuse un `manifest.kv` dans un fichier de version 2.
+- L'empreinte globale (`globalHash`) n'inclut le champ `kv` que s'il est présent : un `.mar` sans cache a la même empreinte qu'en 2.x.
+- Toute entrée non déclarée dans `manifest.files`, et tout fichier `kvcache/*` non référencé, sont refusés.
+
+### 8.2 Signatures multiples et seuil
+
+- `manifest.seal` porte la première signature Ed25519 du `globalHash`, domaine `file-seal`. `manifest.cosigns` porte les suivantes, une par clé distincte. Une clé ne signe qu'une fois.
+- À la vérification, `threshold` (défaut 1) fixe le nombre minimal de signatures de clés de confiance distinctes. Une signature d'une clé révoquée ne compte pas.
+- Une signature valide ne prouve pas l'innocuité du contenu : elle prouve seulement qu'une clé déterminée a scellé cet état.
+
+### 8.3 Révocation
+
+- Le journal de révocations est une suite de lignes JSONL. Chaque ligne contient `prev` (empreinte de la ligne précédente), `recordHash` et une signature de l'**autorité** (domaine `revocation`).
+- Une révocation **refuse l'usage** d'une clé. Elle ne modifie pas l'intégrité du fichier.
+- Limites : la date `revokedAt` est celle que déclare l'autorité. Retirer les dernières lignes du journal ne peut pas être détecté sans une ancre externe.
+
+### 8.4 Horodatage RFC 3161
+
+- L'empreinte horodatée est le SHA-256 du `manifest.json` canonique, envoyée dans une requête `TimeStampReq` avec un nonce. La requête et la réponse sont écrites en DER par le SDK, sans dépendance externe.
+- Le jeton (`<fichier>.mar.tsr`) est vérifié : signature CMS, `messageDigest`, empreinte, nonce. `--tsa-ca` impose une autorité de certification ; la chaîne n'est vérifiée que sur un niveau.
+- Les jetons ont été validés avec `openssl ts` sur des réponses produites localement. Aucun service TSA réel n'a été interrogé.
+
+### 8.5 Fusion locale (`mar sync`)
+
+- Deux `.mar` locaux donnent un **nouveau** fichier. Aucun fichier source n'est écrasé.
+- Statuts par session : `only-first`, `only-second`, `identical`, `first-ahead`, `second-ahead`, `conflict`. En cas de conflit, la règle est explicite (`--on-conflict keep | abort | ask`) ; aucune fusion automatique n'est faite.
+- La fusion ne transporte ni les caches KV ni les signatures d'origine : le fichier produit doit être scellé de nouveau.

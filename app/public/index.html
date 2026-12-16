@@ -64,6 +64,11 @@
     <div class="drop" id="mem-drop">Glissez un fichier <code>.mar</code> ici, ou <button id="mem-import">Ouvrir…</button></div>
     <input type="file" id="mem-file" accept=".mar" hidden>
     <div id="mem-import-msg" style="margin-top:10px"></div>
+    <h2 style="margin-top:26px">Glass Box : ce que l'IA a reçu et répondu</h2>
+    <p class="note">Pour chaque tour de la conversation ouverte : l'entrée réellement envoyée au modèle, sa réponse, l'empreinte du checkpoint et le modèle déclaré. La chaîne du journal est vérifiée à l'affichage. Elle prouve la cohérence de ces enregistrements, pas ce que le modèle a réellement traité.</p>
+    <div class="row"><button id="mem-turns">Voir les tours</button><button class="primary" id="mem-audit">Exporter l'audit</button><a id="mem-audit-dl" href="/api/memory/audit.zip" hidden>Télécharger memoire.audit.zip</a></div>
+    <div id="mem-audit-msg" class="note"></div>
+    <div id="mem-turns-list"></div>
   </section>
   <section class="panel" id="tab-proxy" hidden>
     <h2>Proxy</h2>
@@ -75,7 +80,7 @@
   <header class="chatpart">
     <label>Modèle <select id="model"></select></label>
     <label>Fenêtre <input type="range" id="win" min="0" max="6" step="1" value="1" style="vertical-align:middle;width:120px"> <b id="win-val">4000</b> tokens</label>
-    <span id="win-info" tabindex="0" role="note" aria-label="Plus la fenêtre est petite, plus l'IA est rapide et légère. Plus elle est grande, plus elle peut analyser de texte d'un coup. MAR s'occupe du reste sur le disque." title="Plus la fenêtre est petite, plus l'IA est rapide et légère. Plus elle est grande, plus elle peut analyser de texte d'un coup. MAR s'occupe du reste sur le disque." style="cursor:help;border:1px solid var(--line);border-radius:99px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;color:var(--mute)">ⓘ</span>
+    <label style="margin-left:8px" title="Propose une fenêtre selon la tâche. Si vous touchez au curseur, c'est lui qui décide."><input type="checkbox" id="win-auto"> Auto</label> <span id="win-info" tabindex="0" role="note" aria-label="Plus la fenêtre est petite, plus l'IA est rapide et légère. Plus elle est grande, plus elle peut analyser de texte d'un coup. MAR s'occupe du reste sur le disque." title="Plus la fenêtre est petite, plus l'IA est rapide et légère. Plus elle est grande, plus elle peut analyser de texte d'un coup. MAR s'occupe du reste sur le disque." style="cursor:help;border:1px solid var(--line);border-radius:99px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;color:var(--mute)">ⓘ</span>
     <span id="badge">—</span>
     <span class="note" id="chain"></span>
     <span style="flex:1"></span>
@@ -121,7 +126,7 @@ async function updateWindow() {
   try { const c = await api('/api/window-check?size=' + winSize()); box.hidden = c.ok; box.textContent = c.warnings.join(' '); }
   catch (e) { box.hidden = false; box.textContent = e.message; }
 }
-$('win').oninput = updateWindow;
+$('win').oninput = () => { $('win-auto').checked = false; updateWindow(); }; // le curseur reprend toujours la main
 function bubble(role, text, meta) {
   const d = document.createElement('div'); d.className = 'msg ' + role; d.textContent = text;
   if (meta) { const m = document.createElement('div'); m.className = 'meta'; m.textContent = meta; d.appendChild(m); }
@@ -172,7 +177,7 @@ $('form').onsubmit = async (e) => {
   busy = true; $('send').disabled = true; $('input').value = '';
   bubble('user', text); const wait = bubble('assistant', 'Le modèle réfléchit… (un premier appel peut charger le modèle en mémoire : plusieurs secondes)');
   try {
-    const t = await api('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session, model, message: text, windowSize: winSize() }) });
+    const t = await api('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify($('win-auto').checked ? { session, model, message: text, auto: true } : { session, model, message: text, windowSize: winSize() }) });
     wait.textContent = t.text;
     const m = document.createElement('div'); m.className = 'meta';
     m.textContent = 'checkpoint ' + t.depth + ' · ' + t.hash.slice(0, 12) + '… · contexte ' + t.contextMessages + '/' + t.totalMessages + ' msg · prefill ' + (t.promptTokens ?? '?') + ' tok' + (t.saved ? '' : ' · NON ENREGISTRÉ SUR DISQUE');
@@ -281,6 +286,33 @@ $('upload').onclick = () => {
   xhr.send(f);
 };
 
+$('mem-turns').onclick = async () => {
+  const box = $('mem-turns-list'); box.replaceChildren();
+  if (!session) { box.textContent = 'Ouvrez d\'abord une conversation.'; return; }
+  try {
+    const r = await api('/api/memory/turns?session=' + encodeURIComponent(session));
+    const head = document.createElement('div'); head.className = 'note'; head.style.color = r.ok ? 'var(--ok)' : 'var(--bad)';
+    head.textContent = r.ok ? '✓ Journal intact : ' + plural(r.turns.length, 'tour') : '✗ Journal altéré : ' + r.error; box.append(head);
+    for (const t of r.turns) {
+      const d = document.createElement('details'); d.style.margin = '8px 0';
+      const sm = document.createElement('summary'); sm.textContent = '#' + t.seq + ' · ' + (t.model || 'modèle non déclaré') + ' · ' + t.question.slice(0, 70); d.append(sm);
+      const mk = (label, text) => { const p = document.createElement('pre'); p.style.whiteSpace = 'pre-wrap'; p.textContent = label + '\n' + text; d.append(p); };
+      mk('Entrée envoyée au modèle (fenêtre ' + t.windowSize + ') :', t.sent.map((m) => '[' + m.role + '] ' + m.content).join('\n\n'));
+      mk('Réponse :', t.answer);
+      mk('Vérification :', 'checkpoint ' + (t.checkpoint || 'non scellé') + '\nentrée ' + t.inputHash + '\nsortie ' + t.outputHash);
+      box.append(d);
+    }
+  } catch (e) { box.textContent = '✗ ' + e.message; }
+};
+$('mem-audit').onclick = async () => {
+  const msg = $('mem-audit-msg'); msg.style.color = ''; msg.textContent = 'Génération…';
+  try {
+    const r = await api('/api/memory/audit', { method: 'POST' });
+    msg.style.color = r.ok ? 'var(--ok)' : 'var(--bad)';
+    msg.textContent = (r.ok ? '✓ Audit généré et revérifié : ' : '✗ ') + (r.ok ? plural(r.turns, 'tour') + ', dont ' + r.journaled + ' avec entrée journalisée. Dossier : ' + r.auditDir : r.error);
+    $('mem-audit-dl').hidden = !r.ok;
+  } catch (e) { msg.style.color = 'var(--bad)'; msg.textContent = '✗ ' + e.message; }
+};
 (async () => { try { const s = await api('/api/status'); const i = WINDOWS.indexOf(s.windowSize); $('win').value = i >= 0 ? i : 1; } catch (e) {} updateWindow(); await refreshStatus(); await refreshModels().catch(() => {}); await refreshSessions().catch(() => {}); })();
 </script>
 </body>

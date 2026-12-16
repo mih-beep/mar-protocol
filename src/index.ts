@@ -27,3 +27,11 @@ export * from './anchor-file.js';
 export * from './turnlog.js';
 export * from './audit.js';
 export { MAR_DIALECTS, openaiDialect, anthropicDialect, geminiDialect, type MARDialect, type MARDialectId, type MARTurnPlan } from './dialects.js';
+
+export * from './kvcache.js';
+export * from './adapters/mar-llamacpp.js';
+export * from './adapters/mar-vllm.js';
+export * from './tsa.js';
+export * from './revocation.js';
+export * from './sync.js';
+export * from './autowindow.js';
