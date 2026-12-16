@@ -15,7 +15,7 @@ import * as http from 'node:http';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { MAROllama, MARContentStore, MARStorage, marExportArchive, marVerifyArchive, marExportFile, marImportFile, marVerifyFile, marScanStore, MARMediaStore, MAROpenAIProxy, MARFileError, MARTurnLog, marBuildAudit, marWriteAudit, marVerifyAudit, marReadFile, marRedactBinary, marSuggestWindow, zipWrite, decodeMessage, assertWindowSize, checkWindowSize, MAR_DEFAULT_WINDOW, MAR_MIN_WINDOW, MAR_MAX_WINDOW, type MAR_RAG_Interface } from '../src/index.js';
+import { MAROllama, MARContentStore, MARStorage, marExportArchive, marVerifyArchive, marExportFile, marImportFile, marVerifyFile, marScanStore, MARMediaStore, MAROpenAIProxy, MARFileError, MARTurnLog, marBuildAudit, marWriteAudit, marWriteFile, marVerifyAudit, marReadFile, marRedactBinary, marSuggestWindow, zipWrite, decodeMessage, assertWindowSize, checkWindowSize, MAR_DEFAULT_WINDOW, MAR_MIN_WINDOW, MAR_MAX_WINDOW, type MAR_RAG_Interface } from '../src/index.js';
 import * as fs from 'node:fs';
 import { ModelLibrary, ModelError } from './models.js';
 
@@ -195,9 +195,9 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         try {
           const out = await marExportFile(store, { sessions: 'all', agent: 'assistant', media, includeMedia: false });
           const dir = path.join(opts.dataDir, 'exports');
-          await fsp.mkdir(dir, { recursive: true });
+          await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
           const marPath = path.join(dir, 'memoire.mar');
-          await fsp.writeFile(marPath, out.bytes);
+          marWriteFile(marPath, out.bytes); // 0600, remplacement atomique : le .mar contient toute la mémoire
           const turns = new Map(turnLog.sessions().map((s) => [s, turnLog.list(s)]));
           const audit = marBuildAudit(marReadFile(out.bytes), out.bytes, turns, { fileName: 'memoire.mar' });
           const auditDir = path.join(dir, 'memoire.audit');

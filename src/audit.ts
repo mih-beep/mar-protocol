@@ -18,7 +18,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { marReadFile, MARFileError, type MARFileContent, type MARTrustOptions } from './mar-file.js';
+import { marReadFile, marWriteFile, MARFileError, type MARFileContent, type MARTrustOptions } from './mar-file.js';
 import { parentKeyOf } from './store.js';
 import { marSignDigest, marVerifyDigestSignature, type MARDigestSignature } from './signature.js';
 import { marParseTurnLines, marVerifyTurnRecords, marCanon, type MARTurnRecord } from './turnlog.js';
@@ -190,11 +190,15 @@ export function marReadTurnDir(dir: string): Map<string, MARTurnRecord[]> {
   return out;
 }
 
+/**
+ * Écrit le dossier d'audit. Il contient le contenu des conversations : fichiers en 0600 et dossiers en 0700.
+ * `marWriteFile` remplace chaque fichier par un temporaire privé, donc le mode vaut aussi pour un fichier déjà présent.
+ */
 export function marWriteAudit(dir: string, result: MARAuditResult): void {
   const root = path.resolve(dir);
-  fs.mkdirSync(path.join(root, 'turns'), { recursive: true });
-  for (const [name, text] of result.files) fs.writeFileSync(path.join(root, name), text, 'utf8');
-  fs.writeFileSync(path.join(root, 'audit.manifest.json'), result.manifestText, 'utf8');
+  fs.mkdirSync(path.join(root, 'turns'), { recursive: true, mode: 0o700 });
+  for (const [name, text] of result.files) marWriteFile(path.join(root, name), Buffer.from(text, 'utf8'));
+  marWriteFile(path.join(root, 'audit.manifest.json'), Buffer.from(result.manifestText, 'utf8'));
 }
 
 export type MARAuditVerdict = { ok: true; summary: MARAuditResult['summary']; signature: 'none' | 'valid-untrusted' | 'trusted' } | { ok: false; error: string };
