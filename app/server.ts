@@ -18,6 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { MAROllama, MARContentStore, MARStorage, marExportArchive, marVerifyArchive, marExportFile, marImportFile, marVerifyFile, marScanStore, MARMediaStore, MAROpenAIProxy, MARFileError, MARTurnLog, marBuildAudit, marWriteAudit, marWriteFile, marVerifyAudit, marReadFile, marRedactBinary, marSuggestWindow, zipWrite, decodeMessage, assertWindowSize, checkWindowSize, MAR_DEFAULT_WINDOW, MAR_MIN_WINDOW, MAR_MAX_WINDOW, type MAR_RAG_Interface } from '../src/index.js';
 import * as fs from 'node:fs';
 import { ModelLibrary, ModelError } from './models.js';
+import { SESSION_RE, assertNewSession, SessionNameError, byCodepoint } from '../src/portable.js';
 
 export interface AppOptions {
   dataDir: string;
@@ -39,7 +40,8 @@ export interface AppOptions {
   autoWindow?: boolean;
 }
 
-const SESSION_RE = /^[A-Za-z0-9_-]{1,64}$/;
+/** Politique de la page et de son script : aucun script inline, le script vient de 'self' (/app.js). */
+const CSP = "default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'";
 const MAX_JSON = 1_000_000;
 const MAX_MESSAGE_CHARS = 100_000;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -53,6 +55,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
   if (snap) store.importState(snap);
   const library = new ModelLibrary(opts.dataDir, opts.maxModelBytes);
   const html = await fsp.readFile(path.join(HERE, 'public', 'index.html'));
+  const appJs = await fsp.readFile(path.join(HERE, 'public', 'app.js'));
 
   /** Journal des tours (Glass Box) : ce que le modèle a réellement reçu et répondu, chaîné par empreintes. */
   const turnLog = new MARTurnLog(path.join(opts.dataDir, 'turns'));
@@ -124,8 +127,12 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       }
 
       if (method === 'GET' && url.pathname === '/') {
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'" });
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP });
         return void res.end(html);
+      }
+      if (method === 'GET' && url.pathname === '/app.js') {
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'content-security-policy': CSP, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        return void res.end(appJs);
       }
 
       if (method === 'GET' && url.pathname === '/api/status') {
@@ -211,7 +218,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         const dir = path.join(opts.dataDir, 'exports', 'memoire.audit');
         if (!fs.existsSync(dir)) return send(res, 404, { error: "aucun audit : cliquez d'abord sur « Exporter l'audit »" });
         const entries: { name: string; data: Buffer }[] = [];
-        const walk = (d: string, rel: string): void => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { if (f.isDirectory()) walk(path.join(d, f.name), `${rel}${f.name}/`); else entries.push({ name: `memoire.audit/${rel}${f.name}`, data: fs.readFileSync(path.join(d, f.name)) }); } };
+        const walk = (d: string, rel: string): void => { for (const f of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => byCodepoint(a.name, b.name))) { if (f.isDirectory()) walk(path.join(d, f.name), `${rel}${f.name}/`); else entries.push({ name: `memoire.audit/${rel}${f.name}`, data: fs.readFileSync(path.join(d, f.name)) }); } };
         walk(dir, '');
         const zip = zipWrite(entries);
         res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="memoire.audit.zip"', 'content-length': String(zip.length), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
@@ -303,6 +310,12 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         const model = String(b.model ?? '');
         const message = typeof b.message === 'string' ? b.message : '';
         if (!SESSION_RE.test(session)) return send(res, 400, { error: 'identifiant de session invalide' });
+        if (store.headOf(session) === undefined) { // session nouvelle : minuscules et sans collision de casse
+          try { assertNewSession(session, store.tabs()); } catch (err) {
+            if (err instanceof SessionNameError) return send(res, err.code === 'invalid' ? 400 : 409, { error: err.message });
+            throw err;
+          }
+        }
         if (model.length === 0 || model.length > 200) return send(res, 400, { error: 'modèle manquant' });
         if (message.length === 0 || message.length > MAX_MESSAGE_CHARS) return send(res, 400, { error: `message vide ou trop long (max ${MAX_MESSAGE_CHARS})` });
         let windowSize = opts.windowSize;

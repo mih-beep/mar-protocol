@@ -14,10 +14,10 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { SESSION_RE } from './portable.js';
 
 const sha = (s: string): string => crypto.createHash('sha256').update(s).digest('hex');
 export const MAR_TURN_ZERO = '0'.repeat(64);
-const SESSION_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** JSON canonique : clés triées récursivement, pour que l'empreinte ne dépende pas de l'ordre d'écriture. */
 export function marCanon(v: unknown): string {

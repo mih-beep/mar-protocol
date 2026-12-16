@@ -1,0 +1,60 @@
+diff a/src/cli.ts b/src/cli.ts	(rejected hunks)
+@@ -26,6 +26,7 @@ import { MAROpenAIProxy } from './proxy.js';
+ import { MARMediaStore } from './media.js';
+ import { marExportFile, marImportFile, marVerifyFile, marScanStore, marWriteFile, MARFileError, type MARConflictChoice } from './mar-file.js';
+ import { marVerifyArchive } from './archive.js';
++import { sessionCaseCollisions } from './portable.js';
+ import { marGenerateSigningKeys, marKeyFingerprint } from './signature.js';
+ import { marCreateAnchor, marParseAnchor, type MARAnchorFile } from './anchor-file.js';
+ import { marBuildAudit, marReadTurnDir, marVerifyAudit, marWriteAudit } from './audit.js';
+@@ -76,6 +77,7 @@ Commandes
+   kvcache-info         Lister les caches KV d'un .mar ou du magasin local
+   anchor <fichier>     Écrire le fichier .anchor (têtes des sessions + empreinte du .mar)
+   audit <fichier>      Dossier d'audit lisible : ce que l'IA a lu et répondu, tour par tour
++  doctor               Signaler les sessions dont les noms ne diffèrent que par la casse (lecture seule)
+ 
+ Options communes
+   --dir <dossier>      Dossier de la mémoire (défaut : ./.mar)
+@@ -91,6 +93,12 @@ Exemples
+ `;
+ 
+ const HELPS: Record<string, string> = {
++  doctor: `mar doctor [options]
++  Lecture seule. Signale les sessions dont les noms ne diffèrent que par la casse (Alice et alice).
++  Les sessions existantes restent lisibles et ne sont jamais renommées ; une nouvelle session
++  portant un nom déjà pris en casse différente est refusée à la création.
++  --dir <dossier>        Défaut : ./.mar
++  Code de sortie : 0 si aucune collision, 1 sinon.`,
+   chat: `mar chat [message...] [options]
+   Sans message : conversation interactive (ligne vide ou Ctrl-D pour finir).
+   --model <nom>          Modèle Ollama (ou variable MAR_MODEL / OLLAMA_MODEL)
+@@ -225,7 +233,7 @@ export async function main(argv: string[], io: MARCliIO): Promise<number> {
+     if (cmd === '-v' || cmd === '--version' || cmd === 'version') { io.out(VERSION + '\n'); return 0; }
+     if (!(cmd in HELPS)) throw new UsageError(`commande inconnue : ${cmd}`);
+     if (rest.includes('-h') || rest.includes('--help')) { io.out(HELPS[cmd] + '\n'); return 0; }
+-    const run = { chat, proxy, ingest, export: exportCmd, import: importCmd, verify, keygen, anchor: anchorCmd, audit: auditCmd, 'seal-kvcache': sealKv, 'kvcache-info': kvInfo, 'anchor-tsa': anchorTsa, revoke: revokeCmd, sync: syncCmd }[cmd as 'chat'];
++    const run = { chat, proxy, ingest, doctor, export: exportCmd, import: importCmd, verify, keygen, anchor: anchorCmd, audit: auditCmd, 'seal-kvcache': sealKv, 'kvcache-info': kvInfo, 'anchor-tsa': anchorTsa, revoke: revokeCmd, sync: syncCmd }[cmd as 'chat'];
+     return await run(rest, io);
+   } catch (err) {
+     if (err instanceof UsageError) { io.err(`mar : ${err.message}\nAide : mar ${cmd && cmd in HELPS ? cmd + ' ' : ''}--help\n`); return 2; }
+@@ -556,6 +564,20 @@ async function kvInfo(args: string[], io: MARCliIO): Promise<number> {
+   return 0;
+ }
+ 
++// --- doctor ----------------------------------------------------------------------------------------------------------
++/** Diagnostic en lecture seule : collisions de casse entre sessions. Ne renomme et n'écrit rien. */
++async function doctor(args: string[], io: MARCliIO): Promise<number> {
++  const { values } = parse(args, { dir: { type: 'string' } });
++  const dir = path.resolve(io.cwd, values.dir ?? '.mar');
++  if (!fs.existsSync(dir)) { io.out(`Aucun store à ${dir} : rien à vérifier.\n`); return 0; }
++  const names = (openStore(values.dir, io) as MARStore).tabs();
++  const groups = sessionCaseCollisions(names);
++  if (groups.length === 0) { io.out(`✓ ${plural(names.length, 'session')} : aucune collision de casse.\n`); return 0; }
++  for (const g of groups) io.out(`⚠ sessions qui ne diffèrent que par la casse : ${g.map((n) => `« ${n} »`).join(', ')}\n`);
++  io.out('Aucune session n\'a été modifiée. Les sessions anciennes restent lisibles ; une nouvelle session de même nom en autre casse est refusée.\n');
++  return 1;
++}
++
+ // --- verify ----------------------------------------------------------------------------------------------------------
+ async function verify(args: string[], io: MARCliIO): Promise<number> {
+   const { values, positionals } = parse(args, { head: { type: 'string', multiple: true }, dir: { type: 'string' }, 'trusted-key': { type: 'string', multiple: true }, threshold: { type: 'string' }, revocations: { type: 'string' }, authority: { type: 'string' }, 'require-signature': { type: 'boolean' }, hmac: { type: 'boolean' }, anchor: { type: 'string' }, 'strict-anchor': { type: 'boolean' }, tsa: { type: 'string' }, 'tsa-ca': { type: 'string' } }, true);

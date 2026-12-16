@@ -1,0 +1,15 @@
+diff a/src/audit.ts b/src/audit.ts	(rejected hunks)
+@@ -23,12 +23,11 @@ import { parentKeyOf } from './store.js';
+ import { marSignDigest, marVerifyDigestSignature, type MARDigestSignature } from './signature.js';
+ import { marParseTurnLines, marVerifyTurnRecords, marCanon, type MARTurnRecord } from './turnlog.js';
+ import { parseSealedMessage } from './rag.js';
+-import { byCodepoint, listDirSorted } from './portable.js';
++import { byCodepoint, listDirSorted, SESSION_RE } from './portable.js';
+ 
+ 
+ export const MAR_AUDIT_FORMAT = 'MAR-AUDIT';
+ const sha = (b: Buffer | string): string => crypto.createHash('sha256').update(b).digest('hex');
+-const SESSION_RE = /^[A-Za-z0-9_-]{1,64}$/;
+ 
+ export interface MARAuditManifest {
+   format: typeof MAR_AUDIT_FORMAT; version: 1;

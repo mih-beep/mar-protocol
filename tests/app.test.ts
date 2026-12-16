@@ -6,6 +6,8 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
+import realFs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../app/server.js';
 
@@ -275,6 +277,64 @@ test('app : onglet Proxy — démarrer, utiliser avec un client OpenAI, partager
     assert.equal(((await (await fetch(`${url}/api/proxy`)).json()) as { active: boolean }).active, false);
     await assert.rejects(() => fetch(`${started.url}/models`));
   } finally { app.close(); upstream.close(); removeTree(dir); }
+});
+
+test('app : nouvelle session en minuscules seulement ; une session existante reste utilisable', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-'));
+  const fo = fakeOllama(); const ollama = await listen(fo.server);
+  const { app, url } = await boot(dir, ollama);
+  try {
+    const refus = await post(`${url}/api/chat`, { session: 'Alice', model: 'fake', message: 'bonjour' });
+    assert.equal(refus.status, 400);
+    assert.match((await refus.json() as { error: string }).error, /minuscules/);
+    assert.equal((await post(`${url}/api/chat`, { session: 'alice', model: 'fake', message: 'bonjour' })).status, 200);
+    assert.equal((await post(`${url}/api/chat`, { session: 'alice', model: 'fake', message: 'encore' })).status, 200);
+  } finally { app.close(); fo.server.close(); removeTree(dir); }
+});
+
+test('app : page sans script inline, script servi depuis self, CSP sans unsafe-inline en script', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-'));
+  const fo = fakeOllama(); const ollama = await listen(fo.server);
+  const { app, url } = await boot(dir, ollama);
+  try {
+    const page = await fetch(`${url}/`);
+    const csp = page.headers.get('content-security-policy') ?? '';
+    assert.equal(/script-src ([^;]*)/.exec(csp)?.[1], "'self'");
+    const html = await page.text();
+    assert.equal(html.includes('<script>'), false, 'aucun script inline');
+    assert.match(html, /<script src="\/app\.js"><\/script>/);
+    assert.equal(/\son[a-z]+\s*=/.test(html), false, 'aucun gestionnaire on… inline');
+    const js = await fetch(`${url}/app.js`);
+    assert.equal(js.status, 200);
+    assert.match(js.headers.get('content-type') ?? '', /^text\/javascript/);
+    assert.equal(await js.text(), (await fs.readFile(new URL('../app/public/app.js', import.meta.url))).toString('utf8'));
+  } finally { app.close(); fo.server.close(); removeTree(dir); }
+});
+
+test('app : audit zippé dans l\'ordre de tri, même si le système renvoie un autre ordre', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-app-'));
+  const audit = path.join(dir, 'exports', 'memoire.audit');
+  await fs.mkdir(path.join(audit, 'm'), { recursive: true });
+  for (const f of ['z.json', 'a.json', 'm/b.json']) await fs.writeFile(path.join(audit, f), JSON.stringify({ f }));
+  const fo = fakeOllama(); const ollama = await listen(fo.server);
+  // Sous Windows, readdir ne trie pas : on force l'ordre inverse, pour prouver que le serveur trie lui-même.
+  const realReaddir = realFs.readdirSync;
+  realFs.readdirSync = ((...args: unknown[]) => (realReaddir as (...a: unknown[]) => unknown[])(...args).reverse()) as typeof realFs.readdirSync;
+  syncBuiltinESMExports();
+  try {
+    const { app, url } = await boot(dir, ollama);
+    try {
+      const res = await fetch(`${url}/api/memory/audit.zip`);
+      assert.equal(res.status, 200);
+      const zip = Buffer.from(await res.arrayBuffer());
+      const at = ['a.json', 'm/b.json', 'z.json'].map((n) => zip.indexOf(`memoire.audit/${n}`));
+      assert.ok(at.every((p) => p >= 0), 'entrées présentes');
+      assert.deepEqual(at, [...at].sort((x, y) => x - y), 'en-têtes locaux dans l\'ordre trié');
+    } finally { app.close(); }
+  } finally {
+    realFs.readdirSync = realReaddir; syncBuiltinESMExports();
+    fo.server.close(); removeTree(dir);
+  }
 });
 
 test('app Glass Box : journal des tours, audit généré et revérifié, falsification du journal détectée, mode auto', async () => {

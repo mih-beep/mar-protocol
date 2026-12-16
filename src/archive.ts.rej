@@ -1,0 +1,13 @@
+diff a/src/archive.ts b/src/archive.ts	(rejected hunks)
+@@ -11,10 +11,10 @@
+ import { MARContentStore } from './content-store.js';
+ import { decodeMessage } from './adapters/mar-ollama.js';
+ import { parentKeyOf, type MARStore } from './store.js';
++import { SESSION_RE } from './portable.js';
+ 
+ export const MAR_ARCHIVE_FORMAT = 'MAR-EXPORT/1';
+ export const MAR_PROOF_FORMAT = 'MAR-PROOF/1';
+-const SESSION_RE = /^[A-Za-z0-9_-]{1,64}$/;
+ 
+ export interface MARArchive {
+   format: typeof MAR_ARCHIVE_FORMAT;

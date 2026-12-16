@@ -35,3 +35,52 @@ export function isSafeEntryName(name: string): boolean {
   if (name.endsWith('/')) return false;
   return name.split('/').every((p) => p !== '' && p !== '.' && p !== '..');
 }
+
+/**
+ * Nom de session accepté à la LECTURE : sessions anciennes comprises, casse mixte incluse. C'est la seule définition du
+ * dépôt : les modules qui lisent ou valident un identifiant de session l'importent d'ici.
+ */
+export const SESSION_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Nom d'une session CRÉÉE par une requête : minuscules uniquement. Les sessions existantes ne sont jamais renommées. */
+export const NEW_SESSION_RE = /^[a-z0-9_-]{1,64}$/;
+
+/** Refus de création de session. `invalid` : nom mal formé ; `case-collision` : une session diffère seulement par la casse. */
+export class SessionNameError extends Error {
+  readonly code: 'invalid' | 'case-collision';
+  constructor(message: string, code: 'invalid' | 'case-collision') {
+    super(message);
+    this.name = 'SessionNameError';
+    this.code = code;
+  }
+}
+
+/**
+ * Vérifie qu'un nom peut CRÉER une session dans un store qui contient déjà `existing`. Ne renomme rien : on refuse.
+ * Pourquoi : `Alice` et `alice` seraient deux sessions pour l'utilisateur, et un système de fichiers insensible à la
+ * casse (Windows, macOS) les ferait se heurter sur le disque. `requireLowercase: false` sert à l'import d'un .mar écrit
+ * par une version antérieure : son nom est gardé tel quel, seule la collision est refusée.
+ */
+export function assertNewSession(name: string, existing: Iterable<string>, opts: { requireLowercase?: boolean } = {}): void {
+  const re = (opts.requireLowercase ?? true) ? NEW_SESSION_RE : SESSION_RE;
+  if (!re.test(name)) {
+    throw new SessionNameError(`session « ${name} » : une nouvelle session s'écrit en minuscules (lettres, chiffres, _ et -, 64 caractères max)`, 'invalid');
+  }
+  for (const other of existing) {
+    if (other !== name && other.toLowerCase() === name.toLowerCase()) {
+      throw new SessionNameError(`session « ${name} » refusée : la session « ${other} » existe déjà avec une autre casse (aucune donnée modifiée)`, 'case-collision');
+    }
+  }
+}
+
+/** Groupes de sessions dont les noms ne diffèrent que par la casse. Lecture seule : sert à `mar doctor`. */
+export function sessionCaseCollisions(names: Iterable<string>): string[][] {
+  const groups = new Map<string, Set<string>>();
+  for (const n of names) {
+    const key = n.toLowerCase();
+    const g = groups.get(key) ?? new Set<string>();
+    g.add(n);
+    groups.set(key, g);
+  }
+  return [...groups.values()].filter((g) => g.size > 1).map((g) => [...g].sort(byCodepoint));
+}
