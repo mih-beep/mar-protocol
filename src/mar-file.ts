@@ -38,6 +38,8 @@ export const MAR_FILE_FORMAT = 'MAR-FILE';
 export const MAR_FILE_VERSION = 2;
 /** Version écrite quand le fichier porte des caches KV (v3). Un fichier sans cache reste en version 2, lisible par MAR 2.x. */
 export const MAR_FILE_VERSION_KV = 3;
+/** Version d'intégrité écrite par défaut : l'empreinte couvre tout le manifeste sémantique. Absente = algorithme historique (v2 et v3). */
+export const MAR_FILE_INTEGRITY_V4 = 4;
 const SESSION_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const HASH = /^[0-9a-f]{64}$/;
 
@@ -55,6 +57,8 @@ export interface MARFileKV { embedded: boolean; /** Présent seulement si `embed
 export interface MARFileMedia extends MARMediaRef { included: boolean }
 export interface MARFileManifest {
   format: typeof MAR_FILE_FORMAT; version: number; exportedAt: string; agent: string;
+  /** Version d'intégrité (4 = projection complète du manifeste). Absente = algorithme historique des fichiers v2 et v3. */
+  integrityVersion?: typeof MAR_FILE_INTEGRITY_V4;
   sessions: MARFileSession[]; media: MARFileMedia[];
   /** Caches KV (version 3 seulement). Absent = aucun cache ; la source brute reste dans `sessions` et `media`. */
   kv?: MARFileKV[];
@@ -110,6 +114,62 @@ export interface MARTrustReport {
 
 const globalHashOf = (m: Pick<MARFileManifest, 'files' | 'sessions' | 'media' | 'agent' | 'exportedAt' | 'kv'>, version: number = MAR_FILE_VERSION): string =>
   sha256Hex(Buffer.from(JSON.stringify([MAR_FILE_FORMAT, version, m.agent, m.exportedAt, Object.entries(m.files).sort(([a], [b]) => (a < b ? -1 : 1)), m.sessions.map((s) => [s.id, s.head.hash, s.checkpoints, s.messages]), m.media.map((x) => [x.sha256, x.bytes, x.included]), ...(m.kv ? [m.kv.map((k) => [k.embedded, k.file ?? null, k.envelopeSha256, k.blobSha256, k.bytes, k.modelFingerprint, k.source.kind, k.source.sha256, k.engine, k.engineVersion, k.tokens])] : [])]), 'utf8'));
+
+/**
+ * Empreinte v4 : projection COMPLÈTE du manifeste (chaque champ sémantique, dont `depth`, `linked`, `mime`, `name`).
+ * Domaine `MAR/4:file-global` : un fichier v4 ne se relit pas avec l'algorithme historique, donc retirer `integrityVersion` échoue.
+ */
+const globalHashV4 = (m: Pick<MARFileManifest, 'files' | 'sessions' | 'media' | 'agent' | 'exportedAt' | 'kv' | 'version'>): string =>
+  sha256Hex(Buffer.from(JSON.stringify([
+    'MAR/4:file-global', MAR_FILE_FORMAT, MAR_FILE_INTEGRITY_V4, m.version, m.agent, m.exportedAt,
+    Object.entries(m.files).sort(([a], [b]) => (a < b ? -1 : 1)),
+    m.sessions.map((s) => [s.id, s.head.hash, s.head.depth, s.checkpoints, s.messages, s.linked === true]),
+    m.media.map((x) => [x.sha256, x.bytes, x.included, x.mime ?? null, x.name ?? null]),
+    m.kv ? m.kv.map((k) => [k.embedded, k.file ?? null, k.envelopeSha256, k.blobSha256, k.bytes, k.modelFingerprint, k.source.kind, k.source.sha256, k.engine, k.engineVersion, k.tokens]) : null
+  ]), 'utf8'));
+
+/** Clés autorisées en v4 : un champ inconnu serait un champ non couvert par l'empreinte, donc il fait échouer la lecture. */
+const V4_KEYS = {
+  top: new Set(['format', 'version', 'integrityVersion', 'exportedAt', 'agent', 'sessions', 'media', 'kv', 'files', 'globalHash', 'seal', 'cosigns', 'hmac']),
+  session: new Set(['id', 'head', 'checkpoints', 'messages', 'linked']),
+  media: new Set(['sha256', 'bytes', 'included', 'mime', 'name']),
+  kv: new Set(['embedded', 'file', 'envelopeSha256', 'blobSha256', 'bytes', 'modelFingerprint', 'source', 'engine', 'engineVersion', 'tokens']),
+};
+const isCount = (v: unknown): boolean => Number.isSafeInteger(v) && (v as number) >= 0;
+
+/** Version d'intégrité lue : absente = historique ; 4 = projection complète ; autre = refus clair (fichier d'une version plus récente). */
+function integrityOf(m: Record<string, unknown>): typeof MAR_FILE_INTEGRITY_V4 | undefined {
+  if (m.integrityVersion === undefined) return undefined;
+  if (m.integrityVersion === MAR_FILE_INTEGRITY_V4) return MAR_FILE_INTEGRITY_V4;
+  throw new MARFileError(`Version d'intégrité inconnue (${JSON.stringify(m.integrityVersion)}) : ce fichier demande une version plus récente de MAR. Mettez MAR à jour.`);
+}
+
+/** Contrôle de forme du manifeste v4, avant tout calcul d'empreinte : clés connues, types stricts. */
+function checkManifestV4(m: Record<string, unknown>): void {
+  const bad = (what: string): MARFileError => new MARFileError(`Ce fichier a été altéré (${what}).`);
+  for (const k of Object.keys(m)) if (!V4_KEYS.top.has(k)) throw bad(`champ inconnu dans le manifeste : ${k}`);
+  for (const s of m.sessions as unknown[]) {
+    if (!isObj(s)) throw bad('session invalide');
+    for (const k of Object.keys(s)) if (!V4_KEYS.session.has(k)) throw bad(`champ inconnu dans une session : ${k}`);
+    if (typeof s.id !== 'string' || !SESSION_RE.test(s.id)) throw bad('identifiant de session invalide');
+    if (!isObj(s.head) || typeof s.head.hash !== 'string' || !HASH.test(s.head.hash) || !isCount(s.head.depth)) throw bad('tête de session invalide');
+    if (!isCount(s.checkpoints) || !isCount(s.messages)) throw bad('compteurs de session invalides');
+    if (s.linked !== undefined && s.linked !== true) throw bad('indicateur linked invalide');
+  }
+  for (const x of m.media as unknown[]) {
+    if (!isObj(x)) throw bad('média invalide');
+    for (const k of Object.keys(x)) if (!V4_KEYS.media.has(k)) throw bad(`champ inconnu dans un média : ${k}`);
+    if (typeof x.sha256 !== 'string' || !HASH.test(x.sha256) || !isCount(x.bytes) || typeof x.included !== 'boolean') throw bad('référence de média invalide');
+    for (const k of ['mime', 'name'] as const) if (x[k] !== undefined && (typeof x[k] !== 'string' || x[k].length > 255)) throw bad(`${k} de média invalide`);
+  }
+  if (m.kv !== undefined) {
+    if (!Array.isArray(m.kv)) throw bad('caches KV invalides');
+    for (const k of m.kv as unknown[]) {
+      if (!isObj(k) || !isObj(k.source)) throw bad('cache KV invalide');
+      for (const key of Object.keys(k)) if (!V4_KEYS.kv.has(key)) throw bad(`champ inconnu dans un cache KV : ${key}`);
+    }
+  }
+}
 
 /** La source d'un cache est-elle scellée dans cette archive ? Média : sa référence ; texte : empreinte du message scellé ou de son `content`. */
 function kvSourceIndex(media: readonly { sha256: string }[], collected: Iterable<{ messages: string[] }>): (s: MARKVSource) => boolean {
@@ -277,7 +337,7 @@ export async function marExportFile(store: MARStore, options: MARExportFileOptio
   }
   const version = kv.length ? MAR_FILE_VERSION_KV : MAR_FILE_VERSION;
   const partial = { agent, exportedAt: now.toISOString(), files, sessions, media, ...(kv.length ? { kv } : {}) };
-  const globalHash = globalHashOf(partial, version);
+  const globalHash = globalHashV4({ ...partial, version });
   const signatures: MARDigestSignature[] = [];
   for (const k of [options.signingKey, ...(options.signingKeys ?? [])]) {
     if (k === undefined) continue;
@@ -285,7 +345,7 @@ export async function marExportFile(store: MARStore, options: MARExportFileOptio
     if (!signatures.some((x) => x.publicKey === sg.publicKey)) signatures.push(sg); // une clé ne signe qu'une fois
   }
   const manifest: MARFileManifest = {
-    format: MAR_FILE_FORMAT, version, ...(kv.length ? { kv } : {}), exportedAt: partial.exportedAt, agent, sessions, media, files, globalHash,
+    format: MAR_FILE_FORMAT, version, integrityVersion: MAR_FILE_INTEGRITY_V4, ...(kv.length ? { kv } : {}), exportedAt: partial.exportedAt, agent, sessions, media, files, globalHash,
     ...(signatures.length ? { seal: signatures[0] } : {}),
     ...(signatures.length > 1 ? { cosigns: signatures.slice(1) } : {}),
     ...(options.hmacKey ? { hmac: hmacOf(options.hmacKey, globalHash) } : {})
@@ -331,6 +391,9 @@ export function marReadFile(bytes: Buffer, expectedHeads: Record<string, string>
   const man = m as unknown as MARFileManifest;
   if (!Array.isArray(man.sessions) || !Array.isArray(man.media) || !isObj(man.files) || typeof man.agent !== 'string' || typeof man.exportedAt !== 'string' || typeof man.globalHash !== 'string') throw new MARFileError('Ce fichier a été altéré (manifeste incomplet).');
 
+  const integrity = integrityOf(m);
+  if (integrity === MAR_FILE_INTEGRITY_V4) checkManifestV4(m);
+
   // 1. chaque fichier correspond à son empreinte, aucun fichier n'est en trop ou en moins
   for (const [name, sha] of Object.entries(man.files)) {
     const data = zip.get(name);
@@ -339,7 +402,8 @@ export function marReadFile(bytes: Buffer, expectedHeads: Record<string, string>
   }
   for (const name of [...zip.keys()].sort(byCodepoint)) if (name !== 'manifest.json' && !Object.hasOwn(man.files, name)) throw new MARFileError(`Ce fichier a été altéré (${name} n'est pas déclaré dans le manifeste).`);
   if (man.kv !== undefined && man.version !== MAR_FILE_VERSION_KV) throw new MARFileError('Ce fichier a été altéré (caches KV dans un fichier de version 2).');
-  if (globalHashOf(man, man.version) !== man.globalHash) throw new MARFileError("Ce fichier a été altéré (l'empreinte globale ne correspond pas).");
+  const expected = integrity === MAR_FILE_INTEGRITY_V4 ? globalHashV4(man) : globalHashOf(man, man.version);
+  if (expected !== man.globalHash) throw new MARFileError("Ce fichier a été altéré (l'empreinte globale ne correspond pas).");
 
   // 2. chaque checkpoint : hash, racine de Merkle, session
   const cps = new Map<string, Collected & { session: string }>();

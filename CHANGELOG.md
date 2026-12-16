@@ -2,6 +2,16 @@
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les versions suivent le [versionnement sémantique](https://semver.org/lang/fr/).
 
+## [Non publié] — 4.0.0 en préparation
+
+### Modifié (format : rupture pour les lecteurs antérieurs à 4.0.0)
+- Les nouveaux fichiers `.mar` portent `integrityVersion: 4`. L'empreinte globale couvre désormais chaque champ sémantique du manifeste : `sessions[].head.depth`, `sessions[].linked`, `media[].mime`, `media[].name`. Auparavant ces champs pouvaient être modifiés sans alerte.
+- Lecture : les fichiers v2 et v3 gardent l'algorithme historique, sans migration. Un fichier v4 dont on retire `integrityVersion` est refusé (rétrogradation). Une version d'intégrité inconnue donne un message « mettez MAR à jour ».
+- Limite de compatibilité : MAR 3.x ne relit pas les fichiers v4. Il les signale comme altérés, faute de reconnaître la nouvelle empreinte. Les fichiers v2 et v3 restent lisibles par toutes les versions.
+
+### Sécurité
+- Lecture v4 stricte : un champ inconnu (manifeste, session, média, cache KV) ou un type invalide est refusé avant tout calcul d'empreinte.
+
 ## [3.0.0] - 2026-12-16
 
 ### Ajouté
