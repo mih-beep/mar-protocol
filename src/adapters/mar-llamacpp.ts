@@ -15,7 +15,7 @@ import * as crypto from 'node:crypto';
 import { MAROllama, MAROllamaError, type MAROllamaOptions } from './mar-ollama.js';
 import { MARContentStore } from '../content-store.js';
 import type { MARStore } from '../store.js';
-import { marSha256File, type MARKVEngine, type MARKVSourceInput, type MARKVState, type MARModelInfo } from '../kvcache.js';
+import { marSha256File, type MARKVEngine, type MARKVSourceInput, type MARKVState, type MARModelInfo, type MARRuntimeConfig } from '../kvcache.js';
 
 export interface MARLlamaCppOptions<S extends MARStore = MARContentStore> extends Omit<MAROllamaOptions<S>, 'baseUrl' | 'model' | 'ollamaOptions' | 'kvEngine'> {
   /** Ex. http://127.0.0.1:8080 (défaut). */
@@ -34,6 +34,20 @@ export interface MARLlamaCppOptions<S extends MARStore = MARContentStore> extend
   slot?: number;
   /** Paramètres d'échantillonnage transmis tels quels (temperature, seed…). */
   samplingOptions?: Record<string, unknown>;
+  /**
+   * Configuration d'exécution, déclarée par vous : MAR ne la relit pas fiablement du serveur (sauf la longueur de contexte,
+   * lue sur GET /props). Un écart entre ce que vous déclarez et ce que le serveur fait rend le cache invalide sans le détecter.
+   */
+  /** Longueur de contexte. Défaut : `default_generation_settings.n_ctx` de GET /props. Si les deux existent, ils doivent être égaux. */
+  contextLength?: number;
+  /** Mise à l'échelle RoPE passée au serveur. Défaut : « none ». */
+  ropeScaling?: string;
+  /** Adaptateurs LoRA chargés au serveur. Défaut : aucun. */
+  loras?: { id: string; sha256: string; scale?: number }[];
+  /** Format du cache KV passé au serveur (`--cache-type-k/v`). Défaut : « f16/f16 ». */
+  kvCacheType?: string;
+  /** Autres options de lancement qui changent les octets produits. Défaut : aucune. */
+  runtimeOptions?: Record<string, string | number | boolean | null>;
 }
 
 export class MARLlamaCpp<S extends MARStore = MARContentStore> extends MAROllama<S> implements MARKVEngine {
@@ -110,4 +124,27 @@ export class MARLlamaCpp<S extends MARStore = MARContentStore> extends MAROllama
     fs.writeFileSync(file, state.blob, { mode: 0o600 });
     try { await this.http('POST', `/slots/${this.slot}?action=restore`, { filename: name }); } finally { fs.rmSync(file, { force: true }); }
   }
+  /** Configuration d'exécution : contexte lu sur le serveur (et vérifié contre la déclaration), le reste déclaré. */
+  async runtimeConfig(): Promise<MARRuntimeConfig> {
+    const served = ((await this.loadProps()).default_generation_settings as { n_ctx?: unknown } | undefined)?.n_ctx;
+    const declared = this.o.contextLength;
+    if (declared !== undefined && served !== undefined && declared !== served) throw new MAROllamaError(`longueur de contexte déclarée (${declared}) différente de celle du serveur (${String(served)}) : le cache KV serait invalide`);
+    const contextLength = declared ?? served;
+    if (!Number.isSafeInteger(contextLength) || (contextLength as number) <= 0) throw new MAROllamaError('longueur de contexte inconnue : passez `contextLength` (GET /props n\'en a pas donné)');
+    return {
+      contextLength: contextLength as number,
+      ropeScaling: this.o.ropeScaling ?? 'none',
+      loras: (this.o.loras ?? []).map((l) => ({ id: l.id, sha256: l.sha256, scale: l.scale ?? 1 })),
+      kvFormat: this.o.kvCacheType ?? 'f16/f16',
+      options: { ...(this.o.runtimeOptions ?? {}) },
+    };
+  }
+  /** Remise à zéro du slot par `POST /slots/{id}?action=erase` (non testé sur un vrai llama-server). Levée si le serveur refuse. */
+  async resetState(): Promise<void> {
+    let res: Response;
+    try { res = await this.doFetch(`${this.baseUrl}/slots/${this.slot}?action=erase`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(this.timeoutMs) }); }
+    catch (err) { throw new MAROllamaError(`llama-server injoignable pour la remise à zéro du slot (${(err as Error).message})`); }
+    if (!res.ok) throw new MAROllamaError(`llama-server /slots/${this.slot}?action=erase : HTTP ${res.status}`);
+  }
+
 }

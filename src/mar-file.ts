@@ -172,11 +172,13 @@ function checkManifestV4(m: Record<string, unknown>): void {
 }
 
 /** La source d'un cache est-elle scellée dans cette archive ? Média : sa référence ; texte : empreinte du message scellé ou de son `content`. */
-function kvSourceIndex(media: readonly { sha256: string }[], collected: Iterable<{ messages: string[] }>): (s: MARKVSource) => boolean {
-  const m = new Set(media.map((x) => x.sha256));
+/** Statut d'une source de cache dans cette archive : scellée, média référencé mais non embarqué, ou absente. */
+type KVSourceStatus = 'sealed' | 'media-not-embedded' | 'absent';
+function kvSourceStatus(media: readonly { sha256: string; included: boolean }[], collected: Iterable<{ messages: string[] }>): (s: MARKVSource) => KVSourceStatus {
+  const m = new Map(media.map((x) => [x.sha256, x.included] as const));
   let texts: Set<string> | undefined;
   return (s) => {
-    if (s.kind === 'media') return m.has(s.sha256);
+    if (s.kind === 'media') { const inc = m.get(s.sha256); return inc === undefined ? 'absent' : inc ? 'sealed' : 'media-not-embedded'; }
     if (!texts) {
       texts = new Set();
       for (const c of collected) for (const msg of c.messages) {
@@ -188,7 +190,7 @@ function kvSourceIndex(media: readonly { sha256: string }[], collected: Iterable
         } catch { /* message non JSON : seul son empreinte compte */ }
       }
     }
-    return texts.has(s.sha256);
+    return texts.has(s.sha256) ? 'sealed' : 'absent';
   };
 }
 
@@ -317,14 +319,16 @@ export async function marExportFile(store: MARStore, options: MARExportFileOptio
   const kvWarnings: string[] = [];
   let embeddedBytes = 0;
   if (options.kvCaches?.length) {
-    const known = kvSourceIndex(media, collected.values());
+    const sourceStatus = kvSourceStatus(media, collected.values());
     for (const kb of options.kvCaches) {
       let h;
       try { h = marKvPeek(kb); } catch (err) { if (err instanceof MARKVError) throw new MARFileError(`cache KV refusé : ${err.message}`); throw err; }
-      if (!known(h.source)) {
+      const status = sourceStatus(h.source);
+      if (status === 'absent') {
         if (options.kvSkipUnrelated) continue;
         throw new MARFileError(`cache KV refusé : sa source (${h.source.kind} ${h.source.sha256.slice(0, 12)}…) n'est pas dans l'archive (la source brute doit être scellée avec le cache)`);
       }
+      if (status === 'media-not-embedded') kvWarnings.push(`cache KV sur un média non embarqué (${h.source.sha256.slice(0, 12)}…) : il ne sera pas réinjecté à l'import, seule son empreinte est gardée`);
       const envelopeSha256 = sha256Hex(kb);
       if (kv.some((k) => k.envelopeSha256 === envelopeSha256)) continue; // même cache donné deux fois
       const embedded = options.kvEmbed === true;
@@ -363,6 +367,8 @@ export interface MARFileContent {
   mediaFiles: Map<string, Buffer>;
   /** Caches KV, par SHA-256 du fichier `.kvc` (en-tête vérifié ; les tenseurs le sont à l'injection). */
   kvFiles: Map<string, Buffer>;
+  /** Caches KV déclarés mais non réinjectables, avec la raison (source de média non embarquée). */
+  kvNotes: string[];
   trust: MARTrustReport;
 }
 
@@ -460,27 +466,33 @@ export function marReadFile(bytes: Buffer, expectedHeads: Record<string, string>
   }
   // 4bis. caches KV (optionnels) : déclarés, intègres, et rattachés à une source scellée dans CE fichier
   const kvFiles = new Map<string, Buffer>();
+  const kvNotes: string[] = [];
   if (man.kv !== undefined) {
     if (!Array.isArray(man.kv) || man.kv.length === 0) throw new MARFileError('Ce fichier a été altéré (liste de caches KV invalide).');
-    const known = kvSourceIndex(man.media, cps.values());
+    const sourceStatus = kvSourceStatus(man.media, cps.values());
     const used = new Set<string>();
     for (const k of man.kv) {
       if (!isObj(k) || typeof k.embedded !== 'boolean' || !HASH.test(String(k.envelopeSha256)) || !HASH.test(String(k.blobSha256)) || !isObj(k.source) || !HASH.test(String(k.source.sha256)) || !HASH.test(String(k.modelFingerprint)) || !Number.isSafeInteger(k.bytes)) throw new MARFileError('Ce fichier a été altéré (entrée de cache KV invalide).');
-      if (!known(k.source)) throw new MARFileError("Ce fichier a été altéré (un cache KV n'a pas de source brute scellée).");
+      const status = sourceStatus(k.source);
+      if (status === 'absent') throw new MARFileError("Ce fichier a été altéré (un cache KV n'a pas de source brute scellée).");
+      // Média référencé mais non embarqué : le cache est vérifié comme les autres, mais il n'est jamais réinjecté ici.
+      const notEmbedded = status === 'media-not-embedded';
+      if (notEmbedded) kvNotes.push(`ce .mar référence un média non embarqué (hash ${k.source.sha256}) : le cache KV qui en dépend n'est pas réinjecté`);
       if (!k.embedded) { if (k.file !== undefined) throw new MARFileError('Ce fichier a été altéré (cache KV : fichier déclaré sans être embarqué).'); continue; }
       const data = typeof k.file === 'string' ? zip.get(k.file) : undefined;
       if (!data || k.file !== `kvcache/${k.envelopeSha256}.kvc` || sha256Hex(data) !== k.envelopeSha256) throw new MARFileError('Ce fichier a été altéré (un cache KV ne correspond plus à son empreinte).');
       let h;
       try { h = marKvPeek(data); } catch (err) { if (err instanceof MARKVError) throw new MARFileError(`Ce fichier a été altéré (cache KV ${k.file} : ${err.message}).`); throw err; }
       if (h.modelFingerprint !== k.modelFingerprint || h.source.sha256 !== k.source.sha256 || h.source.kind !== k.source.kind || h.engine !== k.engine || h.engineVersion !== k.engineVersion || h.tokens !== k.tokens || h.blobSha256 !== k.blobSha256 || h.blobBytes !== k.bytes) throw new MARFileError(`Ce fichier a été altéré (l'index du cache KV ${k.file} ne correspond pas à son en-tête).`);
-      kvFiles.set(k.envelopeSha256, data); used.add(k.file);
+      used.add(k.file);
+      if (!notEmbedded) kvFiles.set(k.envelopeSha256, data);
     }
     for (const name of Object.keys(man.files).sort(byCodepoint)) if (name.startsWith('kvcache/') && !used.has(name)) throw new MARFileError(`Ce fichier a été altéré (${name} n'est pas référencé par le manifeste).`);
   }
   if (new Set(man.sessions.map((s) => s.id)).size !== man.sessions.length) throw new MARFileError('Ce fichier a été altéré (session en double dans le manifeste).');
   // 5. confiance : signature, HMAC, ancre. Le sceau d'octets (SHA-256) est public : il protège d'une corruption, pas d'un faussaire.
   const report = checkTrust(man, trust);
-  const content: MARFileContent = { manifest: man, checkpoints: cps, mediaFiles, kvFiles, trust: report };
+  const content: MARFileContent = { manifest: man, checkpoints: cps, mediaFiles, kvFiles, kvNotes, trust: report };
   if (trust.anchor) {
     try { report.anchor = marCheckAnchor(bytes, content, trust.anchor, trust.strictAnchor === true); }
     catch (err) { if (err instanceof MARFileAnchorError) throw new MARFileError(`Ancre non respectée — ${err.message}.`); throw err; }
@@ -573,12 +585,12 @@ export interface MARImportReport {
   conflicts: MARConflict[];
   media: { linked: number; extracted: number; missing: MARMediaRef[] };
   /** Caches KV du fichier et nombre rangés sur cet appareil. */
-  kv: { inFile: number; stored: number };
+  kv: { inFile: number; stored: number; notes: string[] };
   dryRun: boolean;
 }
 
 export async function marImportFile(bytes: Buffer, options: MARImportOptions): Promise<MARImportReport> {
-  const { manifest, checkpoints, mediaFiles, kvFiles } = marReadFile(bytes, options.expectedHeads, options.trust); // rien n'est écrit avant que TOUT soit vérifié
+  const { manifest, checkpoints, mediaFiles, kvFiles, kvNotes } = marReadFile(bytes, options.expectedHeads, options.trust); // rien n'est écrit avant que TOUT soit vérifié
   const store = options.store;
   const chain = (head: MARCheckpoint | undefined): Set<string> => {
     const s = new Set<string>();
@@ -646,7 +658,7 @@ export async function marImportFile(bytes: Buffer, options: MARImportOptions): P
   const sessions = manifest.sessions.map((s) => ({ id: s.id, status: status.get(s.id)!, checkpointsAdded: added.get(s.id)?.cps ?? 0, messagesAdded: added.get(s.id)?.msgs ?? 0 }));
   return {
     ok: true, sessions, imported: sessions.filter((s) => s.status === 'added' || s.status === 'extended').length,
-    messagesAdded: sessions.reduce((n, s) => n + s.messagesAdded, 0), conflicts, media: { linked, extracted, missing }, kv: { inFile: kvFiles.size, stored: kvStored }, dryRun: options.dryRun === true
+    messagesAdded: sessions.reduce((n, s) => n + s.messagesAdded, 0), conflicts, media: { linked, extracted, missing }, kv: { inFile: kvFiles.size, stored: kvStored, notes: kvNotes }, dryRun: options.dryRun === true
   };
 }
 

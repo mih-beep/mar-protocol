@@ -25,6 +25,8 @@ class FakeSceneEngine implements MARKVEngine {
     return { engine: 'fake', engineVersion: 'demo-1', tokens: Math.ceil(t.length / 4), blob: crypto.createHash('sha512').update(t).digest() };
   }
   async loadState() { this.loaded++; }
+  runtimeConfig() { return { contextLength: 2048, ropeScaling: 'none', loras: [], kvFormat: 'f16/f16', options: {} }; }
+  async resetState() { /* rien à effacer : le moteur factice ne garde aucun état */ }
 }
 
 /** Le « monde » : un store, un agent, et les PNJ endormis (nom → tête de chaîne). */

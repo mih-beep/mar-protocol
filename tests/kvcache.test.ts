@@ -9,7 +9,7 @@ import { MARContentStore } from '../src/content-store.js';
 import { MARAgent } from '../src/adapters/mar-agent.js';
 import { MARDocumentIngester } from '../src/ingest.js';
 import { marExportFile, marImportFile, marReadFile, marVerifyFile } from '../src/mar-file.js';
-import { MARKVStore, computeModelFingerprint, marKvCapture, marKvDecide, marKvDecode, marKvEncode, marKvPeek, marKvResume, marModelDiff, marSha256File, type MARKVEngine, type MARKVState, type MARModelInfo } from '../src/kvcache.js';
+import { MARKVStore, computeModelFingerprint, computeRuntimeFingerprint, marKvCapture, marKvDecide, marKvDecode, marKvEncode, marKvPeek, marKvResume, marModelDiff, marSha256File, type MARKVEngine, type MARKVState, type MARModelInfo, type MARRuntimeConfig } from '../src/kvcache.js';
 import { MARLlamaCpp } from '../src/adapters/mar-llamacpp.js';
 import { MARVLLM } from '../src/adapters/mar-vllm.js';
 import { POSIX_ONLY } from './helpers/platform.js';
@@ -22,9 +22,14 @@ const TEXT = 'Le rapport annuel décrit la mission. '.repeat(40);
 const BASE: MARModelInfo = { weightsSha256: h('gguf-A'), chatTemplate: '{{ messages }}', prefix: 'Tu es un assistant.' };
 
 /** Moteur factice : l'état est une fonction du texte lu (pour la tuyauterie, pas pour valider un vrai moteur). */
+/** Configuration d'exécution du moteur factice. */
+const RUNTIME: MARRuntimeConfig = { contextLength: 4096, ropeScaling: 'none', loras: [], kvFormat: 'f16/f16', options: {} };
+
 class FakeEngine implements MARKVEngine {
   engine = 'fake'; version = 'b1000'; loaded?: MARKVState; fail = false;
-  constructor(public info: MARModelInfo = BASE) {}
+  constructor(public info: MARModelInfo = BASE, public runtime: MARRuntimeConfig = RUNTIME) {}
+  runtimeConfig() { return this.runtime; }
+  async resetState() { this.loaded = undefined; }
   engineVersion() { return this.version; }
   modelInfo() { return this.info; }
   async prefill(src: Parameters<MARKVEngine['prefill']>[0]): Promise<MARKVState> {
@@ -78,7 +83,7 @@ test('enveloppe : aller-retour ; le blob du moteur est conservé tel quel ; chaq
   for (let i = 0; i < bytes.length; i++) { const b = Buffer.from(bytes); b[i] ^= 1; assert.throws(() => marKvDecode(b), /KV|cache/, `octet ${i}`); }
   assert.throws(() => marKvDecode(bytes.subarray(0, bytes.length - 1)));
   assert.throws(() => marKvDecode(bytes, { maxBytes: 10 }), /limite/);
-  const gz = marKvEncode({ model: BASE, source: header.source, state: { engine: 'x', engineVersion: '1', tokens: 1, blob: new Uint8Array(100000) }, compress: true });
+  const gz = marKvEncode({ model: BASE, runtime: RUNTIME, source: header.source, state: { engine: 'x', engineVersion: '1', tokens: 1, blob: new Uint8Array(100000) }, compress: true });
   assert.ok(gz.length < 2000); assert.equal(marKvDecode(gz).blob.length, 100000);
 });
 
@@ -88,7 +93,7 @@ test('compression : ratio mesuré sur des flottants réalistes (faible) — chif
   let s = 1; const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 2 ** 32; };
   for (let i = 0; i < n; i++) f[i] = (rnd() + rnd() + rnd() + rnd() - 2) * 0.5;
   const raw = Buffer.from(f.buffer);
-  const gz = marKvEncode({ model: BASE, source: { kind: 'text', sha256: h('s') }, state: { engine: 'x', engineVersion: '1', tokens: 1, blob: raw }, compress: true });
+  const gz = marKvEncode({ model: BASE, runtime: RUNTIME, source: { kind: 'text', sha256: h('s') }, state: { engine: 'x', engineVersion: '1', tokens: 1, blob: raw }, compress: true });
   const ratio = gz.length / raw.length;
   console.log(`# ratio gzip float32 gaussien : ${(ratio * 100).toFixed(1)} % de la taille d'origine`);
   assert.ok(ratio > 0.6, `ratio ${ratio}`);
@@ -97,7 +102,7 @@ test('compression : ratio mesuré sur des flottants réalistes (faible) — chif
 test('invalidation : poids, template, préfixe, source, moteur, version du moteur → ignoré sans erreur', async () => {
   const eng = new FakeEngine();
   const { bytes, header } = await marKvCapture(eng, { kind: 'text', text: TEXT });
-  const act = { model: BASE, source: header.source, engine: 'fake', engineVersion: 'b1000' };
+  const act = { model: BASE, source: header.source, engine: 'fake', engineVersion: 'b1000', runtimeFingerprint: computeRuntimeFingerprint(RUNTIME) };
   assert.equal(marKvDecide(bytes, act).use, true);
   const reason = (a: object) => (marKvDecide(bytes, { ...act, ...a }) as { reason: string }).reason;
   assert.equal(reason({ model: { ...BASE, weightsSha256: h('gguf-B') } }), 'model');
@@ -107,6 +112,7 @@ test('invalidation : poids, template, préfixe, source, moteur, version du moteu
   assert.equal(reason({ source: { kind: 'media', sha256: header.source.sha256 } }), 'source');
   assert.equal(reason({ engine: 'vllm' }), 'engine');
   assert.equal(reason({ engineVersion: 'b2000' }), 'engine');
+  assert.equal(reason({ runtimeFingerprint: h('autre configuration') }), 'runtime');
   assert.equal((marKvDecide(undefined, act) as { reason: string }).reason, 'absent');
   const bad = Buffer.from(bytes); bad[bad.length - 40] ^= 1;
   assert.equal((marKvDecide(bad, act) as { reason: string }).reason, 'corrupt');
@@ -192,7 +198,7 @@ async function fakeLlama(slotDir: string) {
     let body = ''; req.on('data', (c) => (body += c)); req.on('end', () => {
       const j = body ? JSON.parse(body) : {}; calls.push({ url: req.url!, body: j });
       const send = (o: unknown) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
-      if (req.url === '/props') return send({ chat_template: BASE.chatTemplate, build_info: 'b4567-abc' });
+      if (req.url === '/props') return send({ chat_template: BASE.chatTemplate, build_info: 'b4567-abc', default_generation_settings: { n_ctx: 4096 } });
       if (req.url === '/completion') return send({ tokens_evaluated: 123 });
       if (req.url!.endsWith('action=save')) { fs.writeFileSync(path.join(slotDir, j.filename), Buffer.from('ETAT-LLAMA-CPP-OPAQUE')); return send({}); }
       if (req.url!.endsWith('action=restore')) { assert.equal(fs.readFileSync(path.join(slotDir, j.filename)).toString(), 'ETAT-LLAMA-CPP-OPAQUE'); return send({}); }
