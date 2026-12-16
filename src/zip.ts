@@ -115,19 +115,24 @@ export function zipRead(buf: Buffer, options: MARZipReadOptions = {}): Map<strin
   if (cdOff + cdSize !== eocd) throw new MARZipError('fichier .mar corrompu (répertoire central hors limites)');
   const out = new Map<string, Buffer>();
   let p = cdOff;
+  const cdEnd = cdOff + cdSize;
   let total = 0;
   let totalCompressed = 0;
   const spans: [number, number][] = [];
   for (let i = 0; i < count; i++) {
-    if (p + 46 > buf.length || buf.readUInt32LE(p) !== SIG_CENTRAL) throw new MARZipError('fichier .mar corrompu (répertoire central invalide)');
+    if (p + 46 > cdEnd || buf.readUInt32LE(p) !== SIG_CENTRAL) throw new MARZipError('fichier .mar corrompu (répertoire central invalide)');
     const flags = buf.readUInt16LE(p + 8), method = buf.readUInt16LE(p + 10), crc = buf.readUInt32LE(p + 16);
     const csize = buf.readUInt32LE(p + 20), usize = buf.readUInt32LE(p + 24);
     const nlen = buf.readUInt16LE(p + 28), xlen = buf.readUInt16LE(p + 30), clen = buf.readUInt16LE(p + 32), lho = buf.readUInt32LE(p + 42);
+    if (p + 46 + nlen + xlen + clen > cdEnd) throw new MARZipError('fichier .mar corrompu (entrée centrale hors limites)');
+    if (xlen !== 0 || clen !== 0 || buf.readUInt16LE(p + 34) !== 0) throw new MARZipError('champs ZIP supplémentaires ou multi-disque non pris en charge');
     const name = buf.subarray(p + 46, p + 46 + nlen).toString('utf8');
     p += 46 + nlen + xlen + clen;
     checkName(name);
     if (out.has(name)) throw new MARZipError(`entrée en double : ${name}`);
-    if (flags & 1) throw new MARZipError(`entrée chiffrée refusée : ${name}`);
+    // Le writer MAR n'émet que le bit UTF-8. Refuser les autres drapeaux ZIP
+    // (data descriptor, chiffrement fort, patch data...) évite des interprétations divergentes.
+    if (flags !== 0x0800) throw new MARZipError(`drapeaux ZIP non pris en charge : ${name}`);
     if (method !== 0 && method !== 8) throw new MARZipError(`méthode de compression non prise en charge pour ${name}`);
     if (usize > maxEntry) throw new MARZipError(`entrée trop grosse : ${name}`);
     total += usize;
@@ -139,7 +144,9 @@ export function zipRead(buf: Buffer, options: MARZipReadOptions = {}): Map<strin
     const lnlen = buf.readUInt16LE(lho + 26);
     if (lnlen !== nlen || buf.subarray(lho + 30, lho + 30 + lnlen).toString('utf8') !== name || buf.readUInt16LE(lho + 6) !== flags || buf.readUInt16LE(lho + 8) !== method
       || buf.readUInt32LE(lho + 14) !== crc || buf.readUInt32LE(lho + 18) !== csize || buf.readUInt32LE(lho + 22) !== usize) throw new MARZipError(`en-tête local incohérent pour ${name} (fichier altéré)`);
-    const start = lho + 30 + lnlen + buf.readUInt16LE(lho + 28);
+    const localExtra = buf.readUInt16LE(lho + 28);
+    if (localExtra !== 0) throw new MARZipError(`champ supplémentaire ZIP local non pris en charge : ${name}`);
+    const start = lho + 30 + lnlen + localExtra;
     if (start + csize > cdOff) throw new MARZipError(`fichier .mar tronqué (${name})`);
     spans.push([lho, start + csize]);
     const body = buf.subarray(start, start + csize);
@@ -150,6 +157,7 @@ export function zipRead(buf: Buffer, options: MARZipReadOptions = {}): Map<strin
     if (crc32(data) !== crc) throw new MARZipError(`somme de contrôle incorrecte pour ${name} (fichier altéré)`);
     out.set(name, data);
   }
+  if (p !== cdEnd) throw new MARZipError('octets non déclarés dans le répertoire central (archive ambiguë)');
   // les entrées doivent se suivre sans chevauchement ni trou (un octet non décrit pourrait cacher quelque chose)
   spans.sort((a, b) => a[0] - b[0]);
   let cursor = 0;

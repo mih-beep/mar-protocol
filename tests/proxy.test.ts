@@ -438,6 +438,18 @@ test('sécurité : CORS fermé par défaut ; ouvert seulement pour les origines 
     assert.equal(ok.status, 204);
     assert.equal(ok.headers['access-control-allow-origin'], 'https://app.example');
     assert.match(String(ok.headers['access-control-allow-headers']), /x-stainless-os/);
+    // Un POST simple (form/multipart) ne déclenche pas forcément de pré-vol : l'origine
+    // doit être refusée sur la requête réelle, pas seulement privée d'en-têtes CORS.
+    const actual = await rawRequest(port, 'POST', '/v1/files', { host: `localhost:${port}`, origin: 'https://evil.example', 'content-type': 'text/plain' }, 'upload');
+    assert.equal(actual.status, 403);
+    assert.equal(up.seen.length, 0, 'une origine refusée ne doit jamais atteindre l’amont');
+    const remote = new MAROpenAIProxy({ store: new MARContentStore(), upstreamUrl: up.url });
+    await assert.rejects(() => remote.listen(0, '0.0.0.0'), /écoute distante refusée sans accessToken/);
+    const ipv6 = new MAROpenAIProxy({ store: new MARContentStore(), upstreamUrl: up.url });
+    try {
+      const local6 = await ipv6.listen(0, '::1');
+      assert.match(local6.url, /^http:\/\/\[::1\]:\d+\/v1$/);
+    } finally { await ipv6.close(); }
   } finally { await p.close(); await up.close(); }
   assert.throws(() => new MAROpenAIProxy({ store: new MARContentStore(), upstreamUrl: 'http://x/v1', allowedOrigins: ['*'] }), /accessToken/);
 });

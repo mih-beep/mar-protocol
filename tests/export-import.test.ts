@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { POSIX_ONLY } from './helpers/platform.js';
 import {
   MARAgent, MARContentStore, MARDiskStore, MARMediaStore, marMediaMessage, marExportFile, marImportFile, marVerifyFile, marReadFile, marScanStore,
   marVerifyAll, marSyncTab, sealedItems, zipRead, zipWrite, MARFileError, type MARStore
@@ -20,6 +21,17 @@ function fill(store: MARStore, tab: string, messages: number, tag = tab, media: 
 }
 const heads = (s: MARStore) => Object.fromEntries(s.tabs().sort().map((t) => [t, s.headOf(t)!.hash]));
 const png = (n: number) => Buffer.from([0x89, 0x50, 0x4e, 0x47, n, n + 1, n + 2, ...Array.from({ length: 200 }, (_, i) => (i * 7 + n) & 255)]);
+
+test('médias : fichiers privés (0600) et répertoire privé (0700) sous POSIX', { skip: POSIX_ONLY }, () => {
+  const root = tmp();
+  try {
+    const dir = path.join(root, 'media'); const store = new MARMediaStore(dir);
+    const ref = store.put(png(7), { mime: 'image/png', name: 'privé.png' });
+    const file = path.join(dir, ref.sha256.slice(0, 2), ref.sha256);
+    assert.equal(fs.statSync(file).mode & 0o077, 0);
+    assert.equal(fs.statSync(path.dirname(file)).mode & 0o077, 0);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
 
 test('.mar : 3 sessions de 50 messages exportées d\'un coup, 150 messages, vérification OK, binaire compressé', async () => {
   const store = new MARContentStore();

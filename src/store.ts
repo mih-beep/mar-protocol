@@ -187,16 +187,34 @@ export class MARDiskStore implements MARStore {
   }
 
   private writeAtomic(file: string, data: string): void {
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    const dir = path.dirname(file);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const tmp = `${file}.${process.pid}.${++this.tmpSeq}.tmp`;
-    const fd = fs.openSync(tmp, 'wx', 0o600);
+    let fd: number | undefined;
+    let created = false;
     try {
+      fd = fs.openSync(tmp, 'wx', 0o600);
+      created = true;
       fs.writeSync(fd, data);
       if (this.durable) fs.fsyncSync(fd);
-    } finally {
       fs.closeSync(fd);
+      fd = undefined;
+      fs.renameSync(tmp, file);
+      created = false;
+      if (this.durable && process.platform !== 'win32') {
+        const dfd = fs.openSync(dir, 'r');
+        try {
+        try { fs.fsyncSync(dfd); } catch (err) {
+          const code = (err as NodeJS.ErrnoException).code;
+          if (code !== 'EINVAL' && code !== 'ENOTSUP') throw err;
+        }
+      } finally { fs.closeSync(dfd); }
+      }
+    } catch (err) {
+      if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* fermeture best effort */ } }
+      if (created) { try { fs.unlinkSync(tmp); } catch { /* nettoyage best effort */ } }
+      throw err;
     }
-    fs.renameSync(tmp, file);
   }
 
   private readJson(file: string): unknown {

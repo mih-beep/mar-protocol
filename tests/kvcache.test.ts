@@ -12,6 +12,7 @@ import { marExportFile, marImportFile, marReadFile, marVerifyFile } from '../src
 import { MARKVStore, computeModelFingerprint, marKvCapture, marKvDecide, marKvDecode, marKvEncode, marKvPeek, marKvResume, marModelDiff, marSha256File, type MARKVEngine, type MARKVState, type MARModelInfo } from '../src/kvcache.js';
 import { MARLlamaCpp } from '../src/adapters/mar-llamacpp.js';
 import { MARVLLM } from '../src/adapters/mar-vllm.js';
+import { POSIX_ONLY } from './helpers/platform.js';
 import { MAROllama } from '../src/adapters/mar-ollama.js';
 import { zipRead, zipWrite } from '../src/zip.js';
 import { main } from '../src/cli.js';
@@ -39,6 +40,17 @@ const sealDoc = async (store: MARContentStore, text = TEXT) => {
   await new MARDocumentIngester({ store, library: 'lib-test', agent: new MARAgent({ onSeal: store.onSeal }) }).ingestFile(f);
   return f;
 };
+
+test('MARKVStore : cache privé (0600) et répertoire privé (0700) sous POSIX', { skip: POSIX_ONLY }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mar-kv-private-'));
+  try {
+    const dir = path.join(root, 'kvcache'); const store = new MARKVStore(dir);
+    const { bytes } = await marKvCapture(new FakeEngine(), { kind: 'text', text: TEXT });
+    const id = store.put(bytes); const file = path.join(dir, `${id}.kvc`);
+    assert.equal(fs.statSync(file).mode & 0o077, 0);
+    assert.equal(fs.statSync(dir).mode & 0o077, 0);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
 
 test('empreinte : SHA-256 du GGUF + template + préfixe ; le nom ou la quantification ne suffisent pas', () => {
   const a = computeModelFingerprint(BASE);

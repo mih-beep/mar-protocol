@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   MARAgent, MARContentStore, marExportFile, marImportFile, marVerifyFile, marReadFile, marSyncTab, marGenerateSigningKeys, marCreateAnchor, marParseAnchor,
-  marCheckAnchor, zipRead, zipWrite, MARZipError, MARFileError, marCli, type MARStore, type MARCliIO
+  marCheckAnchor, zipRead, zipWrite, MARZipError, MARFileError, marCli, marWriteFile, type MARStore, type MARCliIO
 } from '../src/index.js';
 import { removeTree, isSafeEntryName } from '../src/portable.js';
 import { POSIX_ONLY } from './helpers/platform.js';
@@ -90,6 +90,14 @@ test('signature : retirer la signature (attaque par repli) est refusé dès qu\'
   assert.ok(!marVerifyFile(changedGlobal).ok);
 });
 
+test('multisignature : un seuil sans clés publiques de confiance ne peut pas authentifier des clés auto-déclarées', async () => {
+  const store = new MARContentStore(); fill(store, 'a', 0, 2);
+  const { bytes } = await exp(store, { signingKey: KEY.privateKey, signingKeys: [OTHER.privateKey] });
+  const v = marVerifyFile(bytes, {}, { threshold: 2 });
+  assert.ok(!v.ok); if (!v.ok) assert.match(v.error, /clés publiques de confiance/);
+  assert.ok(marVerifyFile(bytes, {}, { trustedPublicKeys: [KEY.publicKey, OTHER.publicKey], threshold: 2 }).ok);
+});
+
 // --- HMAC ------------------------------------------------------------------------------------------------------------------
 test('HMAC : bonne clé acceptée, mauvaise clé refusée, HMAC absent refusé, clé trop courte refusée à l\'export', async () => {
   const store = new MARContentStore(); fill(store, 'a', 0, 3);
@@ -143,6 +151,16 @@ test('ancre : le fichier .anchor lui-même est protégé (signature, clés, form
 });
 
 // --- surface d'attaque du conteneur ---------------------------------------------------------------------------------------
+test('signature : une entrée ZIP au nom hérité de Object.prototype ne peut pas se glisser hors du manifeste', async () => {
+  const store = new MARContentStore(); fill(store, 'a', 0, 2);
+  const { bytes } = await exp(store, { signingKey: KEY.privateKey });
+  const entries = zipRead(bytes, { requireSeal: true });
+  entries.set('toString', Buffer.from('payload non déclaré'));
+  const forgedContainer = zipWrite([...entries].map(([name, data]) => ({ name, data })));
+  const v = marVerifyFile(forgedContainer, {}, { trustedPublicKey: KEY.publicKey });
+  assert.ok(!v.ok, 'une entrée non présente comme propriété propre de manifest.files doit être refusée');
+});
+
 test('surface d\'attaque : un octet modifié, une troncature ou un ajout, n\'importe où dans un .mar signé, est toujours refusé', async () => {
   const store = new MARContentStore(); fill(store, 'a', 0, 3);
   const { bytes } = await exp(store, { signingKey: KEY.privateKey, hmacKey: HMAC });
@@ -182,6 +200,29 @@ test('surface d\'attaque : chemins « ../ », entrées en double, en-têtes loca
   assert.ok(bomb.length < 200_000);
   assert.throws(() => zipRead(bomb), /compression anormal/);
   assert.equal(zipRead(bomb, { maxRatio: 1e9 }).get('zeros.bin')!.length, 80 * 2 ** 20, 'le garde-fou est réglable');
+});
+
+test('ZIP : répertoire central consommé exactement ; drapeaux non émis par MAR refusés', () => {
+  const original = zipWrite([{ name: 'a.txt', data: Buffer.from('a') }]);
+  const eocd = original.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  const cdSize = original.readUInt32LE(eocd + 12);
+  const extra = Buffer.concat([original.subarray(0, eocd), Buffer.from([0x99]), original.subarray(eocd)]);
+  extra.writeUInt32LE(cdSize + 1, eocd + 13);
+  assert.throws(() => zipRead(extra), /octets non déclarés dans le répertoire central/);
+  const flags = Buffer.from(original);
+  flags.writeUInt16LE(0, 6); // en-tête local
+  const cd = flags.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+  flags.writeUInt16LE(0, cd + 8); // répertoire central
+  assert.throws(() => zipRead(flags), /drapeaux ZIP non pris en charge/);
+});
+
+test('marWriteFile : archive privée et écriture durable POSIX', { skip: POSIX_ONLY }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mar-write-private-'));
+  try {
+    const file = path.join(dir, 'private.mar');
+    marWriteFile(file, Buffer.from('secret'));
+    assert.equal(fs.statSync(file).mode & 0o077, 0, 'un .mar contenant des conversations ne doit pas être lisible par les autres utilisateurs');
+  } finally { removeTree(dir); }
 });
 
 test('surface d\'attaque : JSON à clés en double ou non canonique refusé (manifeste et lignes de checkpoints)', async () => {

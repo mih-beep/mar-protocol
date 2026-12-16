@@ -199,11 +199,15 @@ export class MAROpenAIProxy {
 
   /** Démarre l'écoute (127.0.0.1 par défaut). Port 0 : un port libre est choisi. */
   public listen(port = 8080, host = '127.0.0.1'): Promise<{ host: string; port: number; url: string }> {
+    if (!['127.0.0.1', '::1', 'localhost'].includes(host.toLowerCase()) && !this.o.accessToken) {
+      return Promise.reject(new Error('[MAR-Proxy] écoute distante refusée sans accessToken : le proxy transporte des clés et des conversations ; utilisez un jeton et un reverse proxy TLS'));
+    }
     return new Promise((resolve, reject) => {
       this.server.once('error', reject);
       this.server.listen(port, host, () => {
         const p = (this.server.address() as AddressInfo).port;
-        resolve({ host, port: p, url: `http://${host}:${p}/v1` });
+        const urlHost = host.includes(':') ? `[${host}]` : host;
+        resolve({ host, port: p, url: `http://${urlHost}:${p}/v1` });
       });
     });
   }
@@ -232,13 +236,24 @@ export class MAROpenAIProxy {
     return Buffer.concat(chunks);
   }
 
+  /**
+   * Query string à transmettre à l'amont. Le paramètre `key` est retiré : le proxy l'accepte comme jeton d'accès
+   * (voir `checkAccess`), il ne doit jamais partir vers le fournisseur ni finir dans ses journaux d'accès.
+   */
+  private upstreamSearch(url: URL): string {
+    const q = new URLSearchParams(url.search);
+    q.delete('key');
+    const s = q.toString();
+    return s ? '?' + s : '';
+  }
+
   /** Amont d'un dialecte : URL de base et en-têtes. 404 si ce dialecte n'est pas configuré. */
   private target(id: MARDialectId, upstreamPath: string, req: http.IncomingMessage, url: URL): Target {
     const forward = (h: Record<string, string>): void => { for (const name of FORWARD[id]) { const v = req.headers[name]; if (typeof v === 'string') h[name] = v; } };
     if (id === 'openai') {
       if (this.o.upstreamUrl === undefined) throw new HttpError(404, "l'API OpenAI n'est pas configurée sur ce proxy", 'provider_not_configured');
       return {
-        dialect: id, url: this.o.upstreamUrl + upstreamPath.replace(/^\/v1(?=\/|$)/, '') + url.search,
+        dialect: id, url: this.o.upstreamUrl + upstreamPath.replace(/^\/v1(?=\/|$)/, '') + this.upstreamSearch(url),
         headers: (ct) => { const h: Record<string, string> = {}; if (ct !== undefined) h['content-type'] = ct; forward(h); if (this.o.apiKey !== undefined) h.authorization = `Bearer ${this.o.apiKey}`; return h; }
       };
     }
@@ -247,7 +262,7 @@ export class MAROpenAIProxy {
     const base = (cfg.url ?? DEFAULT_BASE[id]).replace(/\/+$/, '').replace(/\/v1(beta|alpha)?$/, '');
     if (id === 'anthropic') {
       return {
-        dialect: id, url: base + upstreamPath + url.search,
+        dialect: id, url: base + upstreamPath + this.upstreamSearch(url),
         headers: (ct) => {
           const h: Record<string, string> = {}; if (ct !== undefined) h['content-type'] = ct; forward(h);
           if (cfg.apiKey !== undefined) { delete h.authorization; h['x-api-key'] = cfg.apiKey; }
@@ -315,6 +330,9 @@ export class MAROpenAIProxy {
       const host = (req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
       if (!this.hosts.has(host)) throw new HttpError(403, 'hôte refusé', 'forbidden_host');
       const corsOk = this.cors(req, res);
+      // CORS n'est pas une protection CSRF : un POST simple (multipart/form-data, par ex.)
+      // peut atteindre localhost sans pré-vol. Refuser toute origine présente mais non autorisée.
+      if (typeof req.headers.origin === 'string' && !corsOk) throw new HttpError(403, 'origine refusée', 'forbidden_origin');
       if (req.method === 'OPTIONS') { // pré-vol : jamais d'accès pour une origine non déclarée
         if (!corsOk) throw new HttpError(403, 'origine refusée', 'forbidden_origin');
         res.writeHead(204, {
@@ -359,7 +377,7 @@ export class MAROpenAIProxy {
     try {
       up = await this.doFetch(target.url, {
         method: req.method, headers: target.headers(typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : undefined),
-        body: body && body.length > 0 ? new Uint8Array(body) : undefined, signal: AbortSignal.any([ac.signal, AbortSignal.timeout(this.o.upstreamTimeoutMs ?? 600_000)])
+        body: body && body.length > 0 ? new Uint8Array(body) : undefined, redirect: 'manual', signal: AbortSignal.any([ac.signal, AbortSignal.timeout(this.o.upstreamTimeoutMs ?? 600_000)])
       });
     } catch (err) {
       throw new HttpError(502, `API amont injoignable (${(err as Error).message})`, 'upstream_unreachable');
@@ -418,7 +436,7 @@ export class MAROpenAIProxy {
     try {
       return await this.doFetch(target.url, {
         method: 'POST', headers: target.headers('application/json'), body: typeof body === 'string' ? body : new Uint8Array(body),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(this.o.upstreamTimeoutMs ?? 600_000)])
+        redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(this.o.upstreamTimeoutMs ?? 600_000)])
       });
     } catch (err) {
       throw new HttpError(502, `API amont injoignable (${(err as Error).message})`, 'upstream_unreachable');

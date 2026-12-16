@@ -238,9 +238,24 @@ export class MARKVStore {
   constructor(private readonly dir: string) {}
   put(bytes: Buffer): string {
     const id = sha(bytes);
-    fs.mkdirSync(this.dir, { recursive: true });
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const f = path.join(this.dir, `${id}.kvc`);
-    if (!fs.existsSync(f)) { const tmp = `${f}.${crypto.randomBytes(4).toString('hex')}.tmp`; fs.writeFileSync(tmp, bytes); fs.renameSync(tmp, f); }
+    if (!fs.existsSync(f)) {
+      const tmp = `${f}.${crypto.randomBytes(16).toString('hex')}.tmp`;
+      let fd: number | undefined;
+      let created = false;
+      try {
+        fd = fs.openSync(tmp, 'wx', 0o600); created = true;
+        fs.writeFileSync(fd, bytes); fs.fsyncSync(fd);
+        fs.closeSync(fd); fd = undefined;
+        try { fs.renameSync(tmp, f); created = false; }
+        catch (err) { if (!fs.existsSync(f)) throw err; }
+      } finally {
+        if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* fermeture best effort */ } }
+        if (created) { try { fs.unlinkSync(tmp); } catch { /* nettoyage best effort */ } }
+      }
+    }
+    if (sha(fs.readFileSync(f)) !== id) throw new MARKVError(`cache ${id} déjà présent mais altéré sur le disque`);
     return id;
   }
   get(id: string): Buffer | undefined {

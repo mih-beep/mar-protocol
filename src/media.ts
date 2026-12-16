@@ -55,11 +55,26 @@ export class MARMediaStore {
     const sha256 = sha256Hex(data);
     const f = this.file(sha256);
     if (!fs.existsSync(f)) {
-      fs.mkdirSync(path.dirname(f), { recursive: true });
-      const tmp = `${f}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, data);
-      fs.renameSync(tmp, f);
+      const dir = path.dirname(f);
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const tmp = `${f}.${crypto.randomBytes(16).toString('hex')}.tmp`;
+      let fd: number | undefined;
+      let created = false;
+      try {
+        fd = fs.openSync(tmp, 'wx', 0o600);
+        created = true;
+        fs.writeFileSync(fd, data);
+        fs.fsyncSync(fd);
+        fs.closeSync(fd); fd = undefined;
+        try { fs.renameSync(tmp, f); created = false; }
+        catch (err) { if (!fs.existsSync(f)) throw err; } // un autre processus a écrit le même contenu adressé par hash
+      } finally {
+        if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* fermeture best effort */ } }
+        if (created) { try { fs.unlinkSync(tmp); } catch { /* nettoyage best effort */ } }
+      }
     }
+    const stored = fs.readFileSync(f);
+    if (sha256Hex(stored) !== sha256) throw new Error(`média ${sha256} déjà présent mais altéré sur le disque`);
     return { sha256, bytes: data.byteLength, ...meta };
   }
 

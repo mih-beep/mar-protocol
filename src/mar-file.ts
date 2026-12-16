@@ -337,7 +337,7 @@ export function marReadFile(bytes: Buffer, expectedHeads: Record<string, string>
     if (!data) throw new MARFileError(`Ce fichier a été altéré (${name} est absent).`);
     if (typeof sha !== 'string' || sha256Hex(data) !== sha) throw new MARFileError(`Ce fichier a été altéré (${name} ne correspond plus à son empreinte).`);
   }
-  for (const name of [...zip.keys()].sort(byCodepoint)) if (name !== 'manifest.json' && !(name in man.files)) throw new MARFileError(`Ce fichier a été altéré (${name} n'est pas déclaré dans le manifeste).`);
+  for (const name of [...zip.keys()].sort(byCodepoint)) if (name !== 'manifest.json' && !Object.hasOwn(man.files, name)) throw new MARFileError(`Ce fichier a été altéré (${name} n'est pas déclaré dans le manifeste).`);
   if (man.kv !== undefined && man.version !== MAR_FILE_VERSION_KV) throw new MARFileError('Ce fichier a été altéré (caches KV dans un fichier de version 2).');
   if (globalHashOf(man, man.version) !== man.globalHash) throw new MARFileError("Ce fichier a été altéré (l'empreinte globale ne correspond pas).");
 
@@ -442,6 +442,7 @@ function checkTrust(man: MARFileManifest, t: MARTrustOptions): MARTrustReport {
   report.trustedCount = live.filter((x) => x.trusted).length;
   const k = t.threshold ?? 1;
   if (!Number.isSafeInteger(k) || k < 1) throw new MARFileError('seuil de signatures invalide (entier ≥ 1)');
+  if (k > 1 && trustedKeys.size === 0) throw new MARFileError('un seuil multi-signature exige des clés publiques de confiance (trustedPublicKey(s)) ; des signatures auto-déclarées ne constituent pas une authentification');
   if (all.length > 0) report.signature = trustedKeys.size > 0 && report.trustedCount >= k ? 'trusted' : 'valid-untrusted';
   if (t.revoked && all.length > 0 && live.length === 0) throw new MARFileError(`Fichier refusé : ${all.length > 1 ? 'toutes ses signatures sont' : 'sa signature est'} d'une clé révoquée (${report.signers.map((x) => x.keyId.slice(0, 16) + '…').join(', ')}). Le fichier n'est pas altéré ; c'est son usage qui est refusé.`);
   if (trustedKeys.size > 0 || t.requireSignature || k > 1) {
@@ -587,8 +588,36 @@ export async function marImportFile(bytes: Buffer, options: MARImportOptions): P
 
 /** Écrit un `.mar` sur le disque (écriture atomique : fichier temporaire puis renommage). */
 export function marWriteFile(file: string, bytes: Buffer): void {
-  fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
-  const tmp = `${file}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, bytes);
-  fs.renameSync(tmp, file);
+  const target = path.resolve(file);
+  const dir = path.dirname(target);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = `${target}.${crypto.randomBytes(16).toString('hex')}.tmp`;
+  let fd: number | undefined;
+  let created = false;
+  try {
+    // Un .mar contient potentiellement tout l'historique privé : création exclusive et mode privé.
+    fd = fs.openSync(tmp, 'wx', 0o600);
+    created = true;
+    fs.writeFileSync(fd, bytes);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.renameSync(tmp, target);
+    created = false;
+    // Le renommage doit lui aussi être durable sous POSIX. Windows ne permet pas
+    // d'ouvrir/synchroniser un répertoire de cette manière : garantie explicitement absente.
+    if (process.platform !== 'win32') {
+      const dfd = fs.openSync(dir, 'r');
+      try {
+        try { fs.fsyncSync(dfd); } catch (err) {
+          const code = (err as NodeJS.ErrnoException).code;
+          if (code !== 'EINVAL' && code !== 'ENOTSUP') throw err;
+        }
+      } finally { fs.closeSync(dfd); }
+    }
+  } catch (err) {
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* fermeture best effort */ } }
+    if (created) { try { fs.unlinkSync(tmp); } catch { /* nettoyage best effort */ } }
+    throw err;
+  }
 }

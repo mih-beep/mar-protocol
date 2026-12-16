@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as http from 'node:http';
-import { MARContentStore, MAROpenAIProxy, MARTurnLog, sealedItems, type MAROpenAIProxyOptions } from '../src/index.js';
+import { MARContentStore, MAROpenAIProxy, MARTurnLog, openaiDialect, sealedItems, type MAROpenAIProxyOptions } from '../src/index.js';
 
 // --- faux amont « tout-en-un » : imite les formats Anthropic (/v1/messages) et Gemini (:generateContent), vrai serveur HTTP ---------
 interface Seen { method: string; url: string; headers: http.IncomingHttpHeaders; raw: string; json?: any }
@@ -64,6 +64,14 @@ const jpost = (url: string, body: unknown, headers: Record<string, string> = {})
 const aBody = (text: string, extra: Record<string, unknown> = {}): any => ({ model: 'claude-x', max_tokens: 256, messages: [{ role: 'user', content: text }], ...extra });
 const gBody = (text: string, extra: Record<string, unknown> = {}): any => ({ contents: [{ role: 'user', parts: [{ text }] }], ...extra });
 const texts = (store: MARContentStore, tab = 'default') => sealedItems(store, tab).map((i) => [i.role, i.text]);
+
+test('SSE tap : la copie d’analyse est bornée à 16 Mio sans toucher au flux relayé', () => {
+  const tap = openaiDialect.tap();
+  tap.feed(Buffer.alloc(16 * 2 ** 20 + 1, 0x61));
+  const result = tap.end();
+  assert.equal(result.failed, true);
+  assert.equal(result.finished, false);
+});
 
 // ================================================================== Anthropic ===========================================
 test('anthropic : /v1/messages relayé octet pour octet, tour scellé, champs et en-têtes conservés, system intact', async () => {
@@ -224,6 +232,26 @@ test('anthropic : routes annexes (count_tokens) relayées ; OpenAI non configur�
     const o = await jpost(p.root + '/v1/chat/completions', { model: 'm', messages: [{ role: 'user', content: 'x' }] });
     assert.equal(o.status, 404); assert.equal(((await o.json()) as any).error.code, 'provider_not_configured');
   } finally { await p.close(); await up.close(); }
+});
+
+
+test('sécurité : une redirection amont n’est jamais suivie avec les clés API', async () => {
+  let leaked = 0;
+  const evil = http.createServer((_req, res) => { leaked++; res.end('capturé'); });
+  await new Promise<void>((r) => evil.listen(0, '127.0.0.1', r));
+  const evilUrl = `http://127.0.0.1:${(evil.address() as { port: number }).port}/steal`;
+  const up = await upstream((_req, res) => { res.writeHead(307, { location: evilUrl }); res.end('redirect'); });
+  const p = await proxyFor(up, { upstreams: { anthropic: { url: up.url, apiKey: 'sk-anthropic-secret' }, gemini: { url: up.url, apiKey: 'sk-gemini-secret' } } });
+  try {
+    const r = await fetch(p.root + '/v1/messages', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json' }, body: JSON.stringify(aBody('test')) });
+    assert.equal(r.status, 307);
+    assert.equal(up.seen[0].headers['x-api-key'], 'sk-anthropic-secret');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(leaked, 0, 'la redirection ne doit pas transmettre la clé x-api-key à un autre hôte');
+  } finally {
+    await p.close(); await up.close();
+    evil.closeAllConnections(); await new Promise<void>((r) => evil.close(() => r()));
+  }
 });
 
 // ================================================================== Gemini ==============================================

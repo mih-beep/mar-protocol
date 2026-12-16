@@ -56,7 +56,14 @@ abstract class LineTap implements MARStreamTap {
   protected raw = '';
   protected sawData = false;
   protected rawLimit = 16 * 2 ** 20;
+  protected parserOverflow = false;
+  private seenBytes = 0;
   public feed(chunk: Uint8Array): void {
+    if (this.parserOverflow) return;
+    this.seenBytes += chunk.byteLength;
+    // Le flux original continue vers le client ; seule la copie d'analyse est bornée.
+    // Au-delà, on renonce au scellement plutôt que de risquer une croissance mémoire illimitée.
+    if (this.seenBytes > this.rawLimit) { this.parserOverflow = true; this.buf = ''; this.raw = ''; return; }
     const t = this.dec.decode(chunk, { stream: true });
     if (this.raw.length < this.rawLimit && (this.raw !== '' || t.trimStart().startsWith('['))) this.raw += t;
     this.buf += t;
@@ -65,7 +72,7 @@ abstract class LineTap implements MARStreamTap {
   }
   protected abstract line(l: string): void;
   protected abstract result(): MARStreamResult;
-  public end(): MARStreamResult { if (this.buf) this.line(this.buf.replace(/\r$/, '')); this.buf = ''; return this.result(); }
+  public end(): MARStreamResult { if (!this.parserOverflow && this.buf) this.line(this.buf.replace(/\r$/, '')); this.buf = ''; const r = this.result(); return this.parserOverflow ? { ...r, failed: true } : r; }
 }
 
 // ================================================================== OpenAI ==============================================

@@ -28,7 +28,7 @@ test('k=2 sur n=3 : deux signatures de confiance → accepté ; une seule → re
   assert.equal(marVerifyFile(stranger, {}, { trustedPublicKeys: pubs([0, 1, 2]), threshold: 2 }).ok, false);
   assert.equal(marVerifyFile(stranger, {}, { trustedPublicKeys: pubs([0, 1, 2]), threshold: 1 }).ok, true);
   assert.equal(marVerifyFile(await exp([]), {}, { trustedPublicKeys: pubs([0, 1, 2]), threshold: 2 }).ok, false, 'non signé');
-  assert.equal(marVerifyFile(two, {}, { requireSignature: true, threshold: 2 }).ok, true, 'k sans liste : k signatures valides quelconques');
+  assert.equal(marVerifyFile(two, {}, { requireSignature: true, threshold: 2 }).ok, false, 'k sans liste : k signatures valides quelconques');
   assert.equal(marVerifyFile(one, {}, { requireSignature: true, threshold: 2 }).ok, false);
 });
 
