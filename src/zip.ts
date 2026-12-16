@@ -39,6 +39,10 @@ function checkName(name: string): void {
   if (!NAME_RE.test(name) || !isSafeEntryName(name)) throw new MARZipError(`nom d'entrée refusé : ${JSON.stringify(name.slice(0, 80))}`);
 }
 
+/** Forme renvoyée par `inflateRawSync` avec `info: true` (présente à l'exécution, absente des typages Node installés). */
+interface InflatedWithInfo { buffer: Buffer; engine: { bytesWritten: number } }
+const inflateRawWithInfo = zlib.inflateRawSync as unknown as (buf: Uint8Array, options: zlib.ZlibOptions & { info: true }) => InflatedWithInfo;
+
 export interface MARZipEntry { name: string; data: Uint8Array }
 
 export function zipWrite(entries: readonly MARZipEntry[]): Buffer {
@@ -151,8 +155,15 @@ export function zipRead(buf: Buffer, options: MARZipReadOptions = {}): Map<strin
     spans.push([lho, start + csize]);
     const body = buf.subarray(start, start + csize);
     let data: Buffer;
-    try { data = method === 0 ? Buffer.from(body) : zlib.inflateRawSync(body, { maxOutputLength: Math.max(1, usize) }); }
-    catch { throw new MARZipError(`données illisibles dans ${name} (fichier altéré ou tronqué)`); }
+    if (method === 0) data = Buffer.from(body);
+    else {
+      let inflated: InflatedWithInfo;
+      try { inflated = inflateRawWithInfo(body, { maxOutputLength: Math.max(1, usize), info: true }); }
+      catch { throw new MARZipError(`données illisibles dans ${name} (fichier altéré ou tronqué)`); }
+      // Le flux deflate doit consommer exactement les `csize` octets déclarés : des octets en trop sont refusés, pas ignorés.
+      if (inflated.engine.bytesWritten !== csize) throw new MARZipError(`octets non déclarés après les données compressées de ${name} (fichier altéré)`);
+      data = inflated.buffer;
+    }
     if (data.length !== usize) throw new MARZipError(`taille incorrecte pour ${name} (fichier altéré)`);
     if (crc32(data) !== crc) throw new MARZipError(`somme de contrôle incorrecte pour ${name} (fichier altéré)`);
     out.set(name, data);
