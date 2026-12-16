@@ -134,6 +134,12 @@ mar proxy --anthropic --no-openai              # Anthropic only
 * The memory is MAR's: the history the client re-sends is replaced by the verified context. A conversation whose *earlier* turns contain images or tool calls is forwarded untouched and unremembered (`x-mar-passthrough` says why), rather than silently losing them (`nonTextHistory: 'drop'` changes that choice).
 * **Security**: listens on 127.0.0.1 only, rejects foreign `Host` headers, requires `application/json`, answers CORS preflight only for origins you list. If you configure an API key, add `MAR_ACCESS_TOKEN`, otherwise any local program can spend your key. Plain HTTP, no TLS.
 
+## Compatibility note for 4.0 (read first)
+
+* **MAR 3.x does not read `.mar` files written by 4.0.** They carry `integrityVersion: 4`, which 3.x does not recognise, so it reports them as altered. Upgrade every reader to 4.0 before sending it a 4.0 file. Files written by 2.x and 3.x are still read by 4.0, without migration.
+* **"`.mar` verified" means the header and the envelope are intact at import.** The full KV cache blob is decoded only when it is re-injected into an engine (see `docs/KVCACHE.md`). Nothing is decoded in full at import.
+* **Session names**: new sessions are written in lowercase. Existing sessions are read as they are and never renamed. A new name that differs from an existing one only by case is refused. `mar doctor` lists such collisions.
+
 ## What's new in 3.0 (optional features, read the limits)
 
 ### Optional KV cache sealing

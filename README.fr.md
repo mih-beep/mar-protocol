@@ -133,6 +133,12 @@ Le dossier contient `index.md` (vue d'ensemble, verdict), `session-<id>.md` (tou
 * **Ce qu'il prouve.** Questions, réponses et ordre = contenu scellé. Pour les tours journalisés : l'entrée enregistrée correspond à son empreinte, est liée au checkpoint, la question et la réponse enregistrées égalent celles scellées, et chaque message de contexte se retrouve dans le contenu scellé.
 * **Ce qu'il ne prouve pas.** Que le modèle a reçu exactement ces octets (c'est le registre du proxy, le modèle n'est pas témoin) ; quel modèle a répondu (nom de la requête, aucun checkpoint ne le lie) ; l'heure (horloge locale). Les images sont remplacées par leur hash. Sans signature ni ancre, rien ne dit que le journal est celui qu'a écrit le proxy.
 
+## Note de compatibilité 4.0 (à lire d'abord)
+
+* **MAR 3.x ne relit pas les fichiers `.mar` écrits par la 4.0.** Ils portent `integrityVersion: 4`, que la 3.x ne reconnaît pas : elle les signale comme altérés. Mettez à jour tous les lecteurs vers la 4.0 avant de leur envoyer un fichier 4.0. Les fichiers écrits par les versions 2.x et 3.x restent lisibles par la 4.0, sans migration.
+* **« `.mar` vérifié » signifie : en-tête et enveloppe intègres à l'import.** Le blob complet du cache KV n'est décodé qu'au moment où il est réinjecté dans un moteur (voir `docs/KVCACHE.md`). Rien n'est décodé en entier à l'import.
+* **Noms de session** : les nouvelles sessions s'écrivent en minuscules. Les sessions existantes restent lisibles et ne sont jamais renommées. Un nouveau nom qui ne diffère d'un nom existant que par la casse est refusé. `mar doctor` liste ces collisions.
+
 ## Nouveautés de la 3.0 (fonctions optionnelles, lire les limites)
 
 ### Scellement optionnel du cache KV

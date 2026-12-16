@@ -8,9 +8,23 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les ver
 - Les nouveaux fichiers `.mar` portent `integrityVersion: 4`. L'empreinte globale couvre désormais chaque champ sémantique du manifeste : `sessions[].head.depth`, `sessions[].linked`, `media[].mime`, `media[].name`. Auparavant ces champs pouvaient être modifiés sans alerte.
 - Lecture : les fichiers v2 et v3 gardent l'algorithme historique, sans migration. Un fichier v4 dont on retire `integrityVersion` est refusé (rétrogradation). Une version d'intégrité inconnue donne un message « mettez MAR à jour ».
 - Limite de compatibilité : MAR 3.x ne relit pas les fichiers v4. Il les signale comme altérés, faute de reconnaître la nouvelle empreinte. Les fichiers v2 et v3 restent lisibles par toutes les versions.
+- Cache KV : enveloppe v3 portant une empreinte de la configuration d'exécution (longueur de contexte, RoPE, LoRA, format KV, options). Une enveloppe v2 reste lisible mais n'est plus réinjectée. Le cache KV est décodé en entier à l'injection, pas à l'import.
+- Sessions : les nouvelles sessions s'écrivent en minuscules. Les sessions existantes restent lisibles et ne sont pas renommées.
 
 ### Sécurité
 - Lecture v4 stricte : un champ inconnu (manifeste, session, média, cache KV) ou un type invalide est refusé avant tout calcul d'empreinte.
+- Fichiers `.mar`, export et audit créés en 0600 sous POSIX.
+- Décompression ZIP stricte : un flux deflate suivi d'octets non déclarés est refusé.
+- Application : `script-src 'self'`, sans `'unsafe-inline'`. Le script de la page est servi depuis `app/public/app.js`.
+- Sessions : `SESSION_RE` est définie une seule fois (`src/portable.ts`). Une nouvelle session en collision de casse avec une session existante est refusée à la création ; rien n'est renommé.
+
+### Ajouté
+- `mar doctor [--dir]` : lecture seule. Signale les sessions dont les noms ne diffèrent que par la casse, avec code de sortie 1 si collision.
+
+### Corrigé
+- Archive d'audit : entrées écrites dans un ordre fixé (tri par point de code), quel que soit l'ordre renvoyé par le système de fichiers.
+- Cache KV : un `loadState` raté remet le moteur à zéro (`resetState`) avant tout autre prefill.
+- Tests : le test CORS/IPv6 est sauté proprement si `::1` n'est pas disponible au lieu d'échouer.
 
 ## [3.0.0] - 2026-12-16
 
