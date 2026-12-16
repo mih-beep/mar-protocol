@@ -4,7 +4,15 @@ import * as http from 'node:http';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import * as net from 'node:net';
 import { MARContentStore, MARDiskStore, MAROpenAIProxy, marVerifyAll, sealedItems, type MARStore, type MAR_RAG_Interface, type ContextToken, type MAROpenAIProxyOptions } from '../src/index.js';
+
+// ::1 peut être absent (bac à sable sans IPv6, `EAFNOSUPPORT`) : le seul test qui en dépend est alors sauté, pas en échec.
+const IPV6_LOOPBACK: boolean = await new Promise<boolean>((resolve) => {
+  const probe = net.createServer();
+  probe.once('error', () => resolve(false));
+  probe.listen(0, '::1', () => probe.close(() => resolve(true)));
+});
 
 // --- faux amont OpenAI (vrai serveur HTTP : on teste les octets, pas des mocks) ---------------------------------------
 interface Seen { method: string; url: string; headers: http.IncomingHttpHeaders; raw: string; json?: any }
@@ -445,13 +453,17 @@ test('sécurité : CORS fermé par défaut ; ouvert seulement pour les origines 
     assert.equal(up.seen.length, 0, 'une origine refusée ne doit jamais atteindre l’amont');
     const remote = new MAROpenAIProxy({ store: new MARContentStore(), upstreamUrl: up.url });
     await assert.rejects(() => remote.listen(0, '0.0.0.0'), /écoute distante refusée sans accessToken/);
-    const ipv6 = new MAROpenAIProxy({ store: new MARContentStore(), upstreamUrl: up.url });
-    try {
-      const local6 = await ipv6.listen(0, '::1');
-      assert.match(local6.url, /^http:\/\/\[::1\]:\d+\/v1$/);
-    } finally { await ipv6.close(); }
   } finally { await p.close(); await up.close(); }
   assert.throws(() => new MAROpenAIProxy({ store: new MARContentStore(), upstreamUrl: 'http://x/v1', allowedOrigins: ['*'] }), /accessToken/);
+});
+
+test('sécurité : écoute locale en IPv6 (::1) sur machine avec IPv6', { skip: IPV6_LOOPBACK ? false : 'IPv6 (::1) indisponible sur cette machine' }, async () => {
+  const up = await upstream();
+  const ipv6 = new MAROpenAIProxy({ store: new MARContentStore(), upstreamUrl: up.url });
+  try {
+    const local6 = await ipv6.listen(0, '::1');
+    assert.match(local6.url, /^http:\/\/\[::1\]:\d+\/v1$/);
+  } finally { await ipv6.close(); await up.close(); }
 });
 
 test('sécurité : jeton d\'accès, clé configurée qui remplace celle du client', async () => {
