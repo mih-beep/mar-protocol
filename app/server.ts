@@ -49,6 +49,8 @@ const MAX_JSON = 1_000_000;
 const MAX_MESSAGE_CHARS = 100_000;
 /** Derniers échanges envoyés quand un moteur de recherche est actif (sans lui, la fenêtre complète est utilisée). */
 const RAG_RECENT = 6;
+/** Message affiché quand la mémoire active demandée est hors bornes (en mots, comme dans l'interface). */
+const windowRangeMessage = () => `La mémoire active doit être comprise entre ${MAR_MIN_WINDOW.toLocaleString('fr-FR')} et ${MAR_MAX_WINDOW.toLocaleString('fr-FR')} mots.`;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 export async function createApp(opts: AppOptions): Promise<http.Server> {
@@ -278,7 +280,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
 
       if (method === 'GET' && url.pathname === '/api/window-check') {
         const size = Number(url.searchParams.get('size'));
-        try { assertWindowSize(size); } catch (err) { return send(res, 400, { error: (err as Error).message }); }
+        try { assertWindowSize(size); } catch { return send(res, 400, { error: windowRangeMessage() }); }
         return send(res, 200, checkWindowSize(size));
       }
 
@@ -430,7 +432,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         const auto = b.auto === true && b.windowSize === undefined && opts.autoWindow !== false;
         if (auto) windowSize = marSuggestWindow({ text: message, documents: 0, history: (store.headOf(session)?.depth ?? -1) + 1 }).windowSize;
         if (b.windowSize !== undefined) {
-          try { windowSize = assertWindowSize(b.windowSize); } catch (err) { return send(res, 400, { error: (err as Error).message }); }
+          try { windowSize = assertWindowSize(b.windowSize); } catch { return send(res, 400, { error: windowRangeMessage() }); }
         }
         if (busy.has(session)) return send(res, 409, { error: 'un tour est déjà en cours sur cette session' });
         busy.add(session);

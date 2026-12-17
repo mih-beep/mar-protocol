@@ -3,57 +3,192 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MAR App</title>
+<title>MAR</title>
 <style>
-  :root { color-scheme: light dark; --bg:#f7f7f5; --panel:#fff; --ink:#1c1c1a; --mute:#6b6b66; --line:#dcdcd6; --acc:#1d5fd1; --ok:#1a7f4b; --bad:#b3261e; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --panel:#202020; --ink:#ececea; --mute:#9a9a94; --line:#333330; --acc:#6ea0ff; --ok:#5fcf93; --bad:#ff8a80; } }
+  :root { color-scheme: light dark; --bg:#f7f7f5; --panel:#fff; --ink:#1c1c1a; --mute:#6b6b66; --line:#dcdcd6; --acc:#1d5fd1; --ok:#1a7f4b; --bad:#b3261e; --warn:#8a5a00; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --panel:#202020; --ink:#ececea; --mute:#9a9a94; --line:#333330; --acc:#6ea0ff; --ok:#5fcf93; --bad:#ff8a80; --warn:#f0c674; } }
   * { box-sizing: border-box; }
-  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink); height:100vh; display:grid; grid-template-columns: 260px 1fr; }
+  body { margin:0; font:16px/1.55 system-ui, sans-serif; background:var(--bg); color:var(--ink); height:100vh; display:grid; grid-template-columns: 260px 1fr; }
   aside { background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
-  aside h1 { font-size:16px; margin:0; padding:14px 14px 4px; }
-  aside .sub { padding:0 14px 10px; color:var(--mute); font-size:12px; }
-  button { font:inherit; cursor:pointer; border:1px solid var(--line); background:var(--panel); color:var(--ink); border-radius:6px; padding:6px 10px; }
+  aside h1 { font-size:18px; margin:0; padding:14px 14px 4px; }
+  aside .sub { padding:0 14px 10px; color:var(--mute); font-size:13px; }
+  button { font:inherit; cursor:pointer; border:1px solid var(--line); background:var(--panel); color:var(--ink); border-radius:6px; padding:6px 12px; min-height:34px; }
   button.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
+  button.on { outline:2px solid var(--acc); }
   button:disabled { opacity:.5; cursor:default; }
   #sessions { overflow:auto; flex:1; padding:6px; }
   .sess { padding:8px; border-radius:6px; cursor:pointer; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .sess:hover { background:var(--bg); } .sess.on { background:var(--bg); outline:1px solid var(--acc); }
   .side-foot { padding:10px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:6px; }
+  body[data-mode="debutant"] [data-expert] { display:none !important; }
   main { display:flex; flex-direction:column; min-height:0; }
   header { display:flex; gap:10px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); background:var(--panel); flex-wrap:wrap; }
   select { font:inherit; padding:5px; border-radius:6px; border:1px solid var(--line); background:var(--panel); color:var(--ink); max-width:260px; }
-  #badge { font-size:12px; padding:2px 8px; border-radius:99px; border:1px solid var(--line); color:var(--mute); }
+  #badge { font-size:14px; padding:2px 10px; border-radius:99px; border:1px solid var(--line); color:var(--mute); }
   #badge.ok { color:var(--ok); border-color:var(--ok); } #badge.bad { color:var(--bad); border-color:var(--bad); }
   #log { flex:1; overflow:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
   .msg { max-width:760px; padding:10px 12px; border-radius:10px; white-space:pre-wrap; word-wrap:break-word; border:1px solid var(--line); background:var(--panel); }
   .msg.user { align-self:flex-end; border-color:var(--acc); }
-  .meta { font-size:11px; color:var(--mute); margin-top:4px; font-family:ui-monospace, monospace; }
-  .note { color:var(--mute); font-size:13px; }
+  .meta { font-size:13px; color:var(--mute); margin-top:6px; }
+  .note { color:var(--mute); font-size:15px; }
   form { display:flex; gap:8px; padding:12px 16px; border-top:1px solid var(--line); background:var(--panel); }
   textarea { flex:1; font:inherit; resize:none; height:56px; padding:8px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink); }
-  dialog { border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--ink); max-width:560px; width:92vw; }
-  dialog h2 { margin-top:0; font-size:16px; } .row { display:flex; gap:8px; align-items:center; margin:8px 0; flex-wrap:wrap; }
+  dialog { border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--ink); max-width:580px; width:92vw; }
+  dialog h2 { margin-top:0; font-size:18px; } .row { display:flex; gap:8px; align-items:center; margin:8px 0; flex-wrap:wrap; }
   [hidden] { display:none !important; }
-  main[data-tab=memory] .chatpart, main[data-tab=proxy] .chatpart { display:none !important; }
-  nav#tabs { display:flex; gap:4px; padding:8px 16px 0; background:var(--panel); border-bottom:1px solid var(--line); }
+  main[data-tab="home"] .chatpart, main[data-tab="memory"] .chatpart, main[data-tab="proxy"] .chatpart, main[data-tab="help"] .chatpart { display:none !important; }
+  nav#tabs { display:flex; gap:4px; padding:8px 16px 0; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
   nav#tabs button { border-radius:6px 6px 0 0; border-bottom:0; } nav#tabs button.on { background:var(--bg); outline:1px solid var(--acc); }
-  .panel { flex:1; overflow:auto; padding:20px 24px; max-width:760px; } .panel h2 { margin:0 0 6px; font-size:18px; }
-  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--bad); margin-right:6px; } .dot.on { background:var(--ok); }
+  .panel { flex:1; overflow:auto; padding:20px 24px; max-width:880px; } .panel h2 { margin:0 0 6px; font-size:20px; }
+  .card { border:1px solid var(--line); border-radius:10px; background:var(--panel); padding:14px 16px; margin:0 0 14px; }
+  .card h3 { margin:0 0 6px; font-size:16px; }
+  .headline { font-size:20px; margin:4px 0 10px; font-weight:600; }
+  .bar { height:16px; border-radius:6px; background:var(--line); overflow:hidden; margin:4px 0 8px; }
+  .bar > span { display:block; height:100%; background:var(--acc); }
+  .bar.with > span { background:var(--ok); }
+  .dot { display:inline-block; width:12px; height:12px; border-radius:50%; background:var(--bad); margin-right:6px; } .dot.on { background:var(--ok); }
   .drop { border:2px dashed var(--line); border-radius:10px; padding:22px; text-align:center; color:var(--mute); } .drop.over { border-color:var(--acc); color:var(--ink); }
-  .url { font-family:ui-monospace, monospace; padding:6px 10px; border:1px solid var(--line); border-radius:6px; background:var(--panel); }
-  progress { width:100%; } .err { color:var(--bad); } code { font-family:ui-monospace, monospace; font-size:12px; }
+  .url { font-family:ui-monospace, monospace; padding:6px 10px; border:1px solid var(--line); border-radius:6px; background:var(--panel); word-break:break-all; }
+  .pill { font-size:14px; padding:2px 10px; border-radius:99px; border:1px solid var(--line); }
+  .pill.ok { color:var(--ok); border-color:var(--ok); } .pill.warn { color:var(--warn); border-color:var(--warn); } .pill.bad { color:var(--bad); border-color:var(--bad); }
+  .mem-btn.on { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .schema { font-family:ui-monospace, monospace; font-size:14px; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; white-space:pre; overflow:auto; }
+  .vote { min-width:44px; }
+  .tour { display:flex; gap:10px; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); font-size:15px; flex-wrap:wrap; }
+  progress { width:100%; } .err { color:var(--bad); } code { font-family:ui-monospace, monospace; font-size:14px; }
+  details > summary { cursor:pointer; padding:4px 0; }
 </style>
 </head>
-<body>
+<body data-mode="debutant">
 <aside>
-  <h1>MAR App</h1>
-  <div class="sub">Mémoire vérifiable, locale</div>
+  <h1>MAR</h1>
+  <div class="sub">Votre mémoire de conversation, vérifiée, sur cet ordinateur</div>
   <div class="side-foot" style="border-top:0;border-bottom:1px solid var(--line)"><button class="primary" id="new">Nouvelle conversation</button></div>
   <div id="sessions"></div>
-  <div class="side-foot"><button id="open-models">Modèles (GGUF)</button><div class="note" id="engine-state">…</div></div>
+  <div class="side-foot">
+    <button id="mode" title="Passer du mode simple au mode détaillé">Mode : débutant</button>
+    <button id="open-models">Modèles</button>
+    <div class="note" id="engine-state">…</div>
+  </div>
 </aside>
-<main data-tab="chat">
-  <nav id="tabs"><button class="on" data-tab="chat">Conversation</button><button data-tab="memory">Mémoire</button><button data-tab="proxy">Proxy</button></nav>
+<main data-tab="home">
+  <nav id="tabs">
+    <button class="on" data-tab="home">Accueil</button>
+    <button data-tab="chat">Conversation</button>
+    <button data-tab="memory">Mémoire</button>
+    <button data-tab="proxy">Passerelle</button>
+    <button data-tab="help">Aide</button>
+  </nav>
+
+  <section class="panel" id="tab-home">
+    <div class="card" id="stats-card">
+      <div class="row" style="justify-content:space-between">
+        <h3 style="margin:0">En chiffres</h3>
+        <label class="note">Période
+          <select id="stats-range">
+            <option value="today">Aujourd'hui</option>
+            <option value="week">7 derniers jours</option>
+            <option value="month">30 derniers jours</option>
+            <option value="all">Tout</option>
+          </select>
+        </label>
+      </div>
+      <div class="headline" id="stats-headline">…</div>
+      <div class="note">Comparaison : ce que l'IA aurait lu sans MAR, face à ce qu'elle a réellement lu. Les mots sont une estimation.</div>
+      <div class="meta">Sans mémoire</div>
+      <div class="bar" id="bar-without"><span style="width:0%"></span></div>
+      <div class="meta">Avec mémoire</div>
+      <div class="bar with" id="bar-with"><span style="width:0%"></span></div>
+      <div class="note" id="stats-compare"></div>
+      <div class="note" id="stats-expert" data-expert></div>
+    </div>
+
+    <div class="card">
+      <h3>Passerelle</h3>
+      <p class="note">Elle relie vos applications d'IA à MAR : chaque échange passe par elle et reste gardé, vérifié.</p>
+      <div class="row"><span id="home-px-state"><span class="dot"></span>Inactive</span><button class="primary" id="home-px-toggle">Démarrer la passerelle</button></div>
+      <div class="row" id="home-px-urlrow" hidden><span class="url" id="home-px-url"></span><button id="home-px-copy">Copier</button></div>
+      <div class="row"><a href="#" id="home-help" class="note">Comprendre la passerelle</a></div>
+    </div>
+
+    <div class="card">
+      <h3>Mémoire</h3>
+      <div class="row"><span class="pill" id="home-mem">○ Aucune archive</span></div>
+      <p class="note">Votre mémoire tient dans un seul fichier que vous pouvez copier, envoyer, ou importer ailleurs. Rien n'est écrasé à l'import.</p>
+      <div class="row"><button id="home-mem-tab">Ouvrir la mémoire</button></div>
+    </div>
+
+    <div class="card">
+      <h3>Mémoire active</h3>
+      <p class="note">Plus elle est grande, plus l'IA lit de texte d'un coup, mais la réponse peut être plus lente. MAR retrouve le reste dans votre mémoire.</p>
+      <div class="row" id="home-mem-active"></div>
+    </div>
+
+    <div class="card">
+      <h3>Recherche dans vos conversations</h3>
+      <p class="note">Choisissez comment MAR retrouve les passages utiles. Le choix est gardé ; il ne touche ni à vos conversations ni à votre mémoire.</p>
+      <div id="rag-options"></div>
+      <div class="note" id="rag-note"></div>
+      <div class="row" data-expert><span class="note" id="rag-expert"></span></div>
+    </div>
+
+    <div class="card">
+      <h3>Derniers échanges</h3>
+      <p class="note">Donnez un pouce : il vous sert à juger les réponses, MAR ne l'interprète pas.</p>
+      <div id="home-tours"></div>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-help" hidden>
+    <h2>Comprendre la passerelle</h2>
+    <p class="note">En une minute, sans jargon.</p>
+
+    <div class="card">
+      <h3>Sans passerelle</h3>
+      <div class="schema">Vous  --&gt;  Application d'IA  --&gt;  Réponse
+                 (la conversation s'efface à la fermeture)</div>
+    </div>
+    <div class="card">
+      <h3>Avec la passerelle</h3>
+      <div class="schema">Vous  --&gt;  Passerelle MAR  --&gt;  Application d'IA  --&gt;  Réponse
+                 |                                              |
+                 +--------- garde une trace (fichier) <---------+</div>
+    </div>
+    <div class="card">
+      <h3>Ce que la passerelle vérifie</h3>
+      <div class="schema">Chaque message  --&gt;  [ intact ? ]  --oui--&gt;  envoyé au modèle
+                            |
+                            +--non--&gt;  écarté et signalé</div>
+    </div>
+
+    <div class="card">
+      <h3>Ce qu'elle fait</h3>
+      <ul>
+        <li>Elle filtre : elle n'envoie au modèle que ce qu'il faut.</li>
+        <li>Elle borne : la mémoire active fixe la quantité de texte lue d'un coup.</li>
+        <li>Elle vérifie : chaque souvenir retrouvé est contrôlé avant d'être utilisé.</li>
+        <li>Elle scelle : chaque échange est ajouté à la suite, et ne peut plus être modifié en silence.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Ce qu'elle ne fait pas</h3>
+      <ul>
+        <li>Elle ne change pas le modèle : c'est toujours lui qui répond.</li>
+        <li>Elle garantit que la mémoire n'a pas été altérée, pas que ce qu'elle contient est vrai.</li>
+        <li>Elle ne vous oblige pas à changer d'application : vous gardez la vôtre.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Les trois coches</h3>
+      <ul>
+        <li><b>intact</b> : le fichier de mémoire n'a pas été modifié.</li>
+        <li><b>utile</b> : les passages retrouvés ont aidé la réponse (votre avis, avec le pouce).</li>
+        <li><b>à vous</b> : vous gardez vos conversations, vous les exportez quand vous voulez.</li>
+      </ul>
+    </div>
+    <p class="note">Aller plus loin : le fichier README.fr.md du dépôt décrit le format et les garanties en détail.</p>
+  </section>
+
   <section class="panel" id="tab-memory" hidden>
     <h2>Mémoire</h2>
     <p class="note">Votre mémoire tient dans un seul fichier <code>.mar</code> : vous pouvez le copier, l'envoyer, l'importer sur un autre appareil. Rien n'est écrasé à l'import.</p>
@@ -64,30 +199,39 @@
     <div class="drop" id="mem-drop">Glissez un fichier <code>.mar</code> ici, ou <button id="mem-import">Ouvrir…</button></div>
     <input type="file" id="mem-file" accept=".mar" hidden>
     <div id="mem-import-msg" style="margin-top:10px"></div>
-    <h2 style="margin-top:26px">Glass Box : ce que l'IA a reçu et répondu</h2>
-    <p class="note">Pour chaque tour de la conversation ouverte : l'entrée réellement envoyée au modèle, sa réponse, l'empreinte du checkpoint et le modèle déclaré. La chaîne du journal est vérifiée à l'affichage. Elle prouve la cohérence de ces enregistrements, pas ce que le modèle a réellement traité.</p>
-    <div class="row"><button id="mem-turns">Voir les tours</button><button class="primary" id="mem-audit">Exporter l'audit</button><a id="mem-audit-dl" href="/api/memory/audit.zip" hidden>Télécharger memoire.audit.zip</a></div>
-    <div id="mem-audit-msg" class="note"></div>
-    <div id="mem-turns-list"></div>
+    <div class="note" id="mem-empty" hidden style="margin-top:18px">Aucune archive pour l'instant. Une conversation apparaîtra ici dès son premier échange.</div>
+
+    <section data-expert>
+      <h2 style="margin-top:26px">Journal détaillé (mode expert)</h2>
+      <p class="note">Pour chaque tour de la conversation ouverte : l'entrée réellement envoyée au modèle, sa réponse, l'empreinte du checkpoint et le modèle déclaré. La chaîne du journal est vérifiée à l'affichage. Elle prouve la cohérence de ces enregistrements, pas ce que le modèle a réellement traité.</p>
+      <div class="row"><button id="mem-turns">Voir les tours</button><button class="primary" id="mem-audit">Exporter l'audit</button><a id="mem-audit-dl" href="/api/memory/audit.zip" hidden>Télécharger memoire.audit.zip</a></div>
+      <div id="mem-audit-msg" class="note"></div>
+      <div id="mem-turns-list"></div>
+    </section>
   </section>
+
   <section class="panel" id="tab-proxy" hidden>
-    <h2>Proxy</h2>
-    <p class="note">Permet d'utiliser MAR avec n'importe quelle application (Cursor, Chatbox, etc.).</p>
-    <div class="row"><span id="px-state"><span class="dot"></span>Inactif</span><button class="primary" id="px-toggle">Démarrer le Proxy</button></div>
+    <h2>Passerelle</h2>
+    <p class="note">Permet d'utiliser MAR avec d'autres applications (Cursor, Chatbox, etc.). Vos échanges passent par MAR et restent gardés.</p>
+    <div class="row"><span id="px-state"><span class="dot"></span>Inactive</span><button class="primary" id="px-toggle">Démarrer la passerelle</button></div>
     <div class="row" id="px-urlrow" hidden><span class="url" id="px-url"></span><button id="px-copy">Copier</button></div>
     <div class="note" id="px-info"></div>
+    <div class="note" id="px-info-expert" data-expert></div>
   </section>
+
   <header class="chatpart">
     <label>Modèle <select id="model"></select></label>
-    <label>Fenêtre <input type="range" id="win" min="0" max="6" step="1" value="1" style="vertical-align:middle;width:120px"> <b id="win-val">4000</b> tokens</label>
-    <label style="margin-left:8px" title="Propose une fenêtre selon la tâche. Si vous touchez au curseur, c'est lui qui décide."><input type="checkbox" id="win-auto"> Auto</label> <span id="win-info" tabindex="0" role="note" aria-label="Plus la fenêtre est petite, plus l'IA est rapide et légère. Plus elle est grande, plus elle peut analyser de texte d'un coup. MAR s'occupe du reste sur le disque." title="Plus la fenêtre est petite, plus l'IA est rapide et légère. Plus elle est grande, plus elle peut analyser de texte d'un coup. MAR s'occupe du reste sur le disque." style="cursor:help;border:1px solid var(--line);border-radius:99px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;color:var(--mute)">ⓘ</span>
+    <span class="note">Mémoire active :</span>
+    <span id="mem-active" class="row" style="margin:0"></span>
+    <label data-expert>Fenêtre <input type="range" id="win" min="0" max="6" step="1" value="1" style="vertical-align:middle;width:120px"> <b id="win-val">4000</b> mots</label>
+    <label title="MAR propose la mémoire active selon la question. Si vous la réglez à la main, c'est votre choix qui compte."><input type="checkbox" id="win-auto"> Choix automatique</label>
     <span id="badge">—</span>
     <span class="note" id="chain"></span>
     <span style="flex:1"></span>
   </header>
-  <div class="chatpart" id="win-warn" hidden style="padding:8px 16px;font-size:13px;color:var(--bad);border-bottom:1px solid var(--line)"></div>
-  <div class="chatpart" id="verdict" hidden style="padding:10px 16px;font-size:14px;border-bottom:1px solid var(--line)"></div>
-  <div class="chatpart" id="log"><div class="note">Choisissez un modèle, écrivez, fermez la page, revenez : la conversation est relue depuis la chaîne MAR et revérifiée.</div></div>
+  <div class="chatpart" id="win-warn" hidden style="padding:8px 16px;font-size:15px;color:var(--bad);border-bottom:1px solid var(--line)"></div>
+  <div class="chatpart" id="verdict" hidden style="padding:10px 16px;font-size:15px;border-bottom:1px solid var(--line)"></div>
+  <div class="chatpart" id="log"><div class="note">Choisissez un modèle, écrivez, fermez la page, revenez : la conversation est relue depuis votre mémoire et revérifiée.</div></div>
   <form id="form" class="chatpart">
     <textarea id="input" placeholder="Votre message (Entrée pour envoyer, Maj+Entrée pour une ligne)" required></textarea>
     <button class="primary" id="send">Envoyer</button>
@@ -95,15 +239,21 @@
 </main>
 
 <dialog id="models-dlg">
-  <h2>Modèles quantifiés</h2>
-  <div class="note">Téléversez un fichier <code>.gguf</code>. Il est vérifié (signature GGUF, empreinte SHA-256) puis enregistré dans Ollama. Les 7B quantifiés pèsent quelques Go : gardez la page ouverte pendant l'envoi.</div>
+  <h2>Modèles</h2>
+  <div class="note">Téléversez un fichier <code>.gguf</code>. Il est vérifié avant d'être enregistré dans Ollama. Les modèles quantifiés pèsent quelques Go : gardez la page ouverte pendant l'envoi.</div>
   <div class="row"><input type="file" id="file" accept=".gguf"></div>
-  <div class="row"><label>SHA-256 attendu (facultatif) <input id="expected" size="40" placeholder="64 caractères hexadécimaux"></label></div>
+  <div class="row" data-expert><label>Empreinte SHA-256 attendue (facultatif) <input id="expected" size="40" placeholder="64 caractères hexadécimaux"></label></div>
   <div class="row"><button class="primary" id="upload">Téléverser</button><button id="close-models">Fermer</button></div>
   <progress id="prog" value="0" max="1" hidden></progress>
   <div id="up-msg" class="note"></div>
   <h2>Disponibles</h2>
   <div id="model-list" class="note"></div>
+</dialog>
+
+<dialog id="onb">
+  <h2 id="onb-title">Bienvenue dans MAR</h2>
+  <p id="onb-text" class="note"></p>
+  <div class="row"><button id="onb-prev">Précédent</button><span class="note" id="onb-step"></span><span style="flex:1"></span><button class="primary" id="onb-next">Suivant</button></div>
 </dialog>
 
 <script src="/app.js"></script>
