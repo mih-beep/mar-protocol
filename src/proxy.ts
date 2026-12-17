@@ -73,8 +73,15 @@ export interface MAROpenAIProxyOptions {
   turnLog?: MARTurnLog;
   /** Clé envoyée à l'amont. Sans elle, l'en-tête Authorization du client est transmis tel quel. */
   apiKey?: string;
-  /** Jeton exigé des clients (Authorization: Bearer ...). Recommandé dès que `apiKey` est défini. Exige `apiKey`. */
+  /** Jeton exigé des clients (Authorization: Bearer ...). Recommandé dès que `apiKey` est défini. Exige `apiKey`, sauf avec `passthroughAuth`. */
   accessToken?: string;
+  /**
+   * Mode « clé du client » (`--passthrough-auth`) : le proxy ne détient aucune clé fournisseur. La clé du client
+   * (Authorization, x-api-key, x-goog-api-key) traverse le proxy telle quelle. Incompatible avec `apiKey` et `upstreams.*.apiKey`.
+   * Avec `accessToken`, le jeton du proxy doit arriver dans `x-mar-access-token` : Authorization porte la clé du client.
+   * Cet en-tête n'est jamais relayé à l'amont.
+   */
+  passthroughAuth?: boolean;
   windowSize?: number;
   /** Mode Auto-Intelligent : propose une fenêtre par tour (voir `marSuggestWindow`). Un `x-mar-window` ou un `windowSize` de session l'emporte toujours. */
   autoWindow?: boolean;
@@ -177,9 +184,12 @@ export class MAROpenAIProxy {
     if (options.upstreamUrl === undefined && up.anthropic === undefined && up.gemini === undefined) throw new Error('[MAR-Proxy] au moins un amont est requis (upstreamUrl, upstreams.anthropic ou upstreams.gemini)');
     if (options.upstreamUrl !== undefined && !/^https?:\/\//.test(options.upstreamUrl)) throw new Error('[MAR-Proxy] upstreamUrl doit commencer par http:// ou https://');
     for (const [k, v] of Object.entries(up)) if (v?.url !== undefined && !/^https?:\/\//.test(v.url)) throw new Error(`[MAR-Proxy] upstreams.${k}.url doit commencer par http:// ou https://`);
-    if (options.accessToken !== undefined) {
+    if (options.passthroughAuth) {
+      const keyed = options.apiKey !== undefined || Object.values(up).some((v) => v?.apiKey !== undefined);
+      if (keyed) throw new Error("[MAR-Proxy] passthroughAuth exclut apiKey et upstreams.*.apiKey : la clé est celle du client, le proxy n'en détient aucune");
+    } else if (options.accessToken !== undefined) {
       const missing = [options.upstreamUrl !== undefined && options.apiKey === undefined ? 'apiKey' : '', up.anthropic && up.anthropic.apiKey === undefined ? 'upstreams.anthropic.apiKey' : '', up.gemini && up.gemini.apiKey === undefined ? 'upstreams.gemini.apiKey' : ''].filter(Boolean);
-      if (missing.length) throw new Error(`[MAR-Proxy] accessToken exige une clé pour chaque amont (manque : ${missing.join(', ')}) : sinon le client enverrait deux clés dans le même en-tête`);
+      if (missing.length) throw new Error(`[MAR-Proxy] accessToken exige une clé pour chaque amont (manque : ${missing.join(', ')}) : sinon le client enverrait deux clés dans le même en-tête (ou utilisez passthroughAuth)`);
     }
     if (options.accessToken !== undefined && options.accessToken.length < 16) throw new Error('[MAR-Proxy] accessToken : 16 caractères minimum');
     if (options.allowedOrigins?.includes('*') && options.accessToken === undefined) throw new Error("[MAR-Proxy] allowedOrigins '*' exige accessToken (sinon n'importe quelle page web pourrait utiliser le proxy)");
@@ -287,11 +297,16 @@ export class MAROpenAIProxy {
     return h;
   }
 
-  /** Le jeton d'accès peut arriver comme chaque famille de clients envoie sa clé : Authorization, x-api-key, x-goog-api-key, ?key=. */
+  /**
+   * Le jeton d'accès peut arriver comme chaque famille de clients envoie sa clé : Authorization, x-api-key, x-goog-api-key, ?key=.
+   * Avec `passthroughAuth`, ces en-têtes portent la clé du client : seul `x-mar-access-token` fait foi.
+   */
   private authorized(req: http.IncomingMessage, url: URL): boolean {
     if (this.o.accessToken === undefined) return true;
-    const given = [/^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''))?.[1], req.headers['x-api-key'], req.headers['x-goog-api-key'], url.searchParams.get('key')]
-      .filter((x): x is string => typeof x === 'string' && x !== '');
+    const candidates: unknown[] = this.o.passthroughAuth
+      ? [req.headers['x-mar-access-token']]
+      : [/^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''))?.[1], req.headers['x-api-key'], req.headers['x-goog-api-key'], url.searchParams.get('key')];
+    const given = candidates.filter((x): x is string => typeof x === 'string' && x !== '');
     const b = crypto.createHash('sha256').update(this.o.accessToken).digest();
     let ok = false;
     for (const g of given) ok = crypto.timingSafeEqual(crypto.createHash('sha256').update(g).digest(), b) || ok;

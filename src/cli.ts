@@ -122,6 +122,7 @@ const HELPS: Record<string, string> = {
   --no-prompt-cache      Fenêtre glissante simple (désactive le préfixe stable)
   --cache-control        Ajoute cache_control sur le préfixe stable (amonts de type Anthropic)
   --allow-origin <url>   Autorise une page web (CORS), répétable
+  --passthrough-auth     La clé est celle du client (Authorization ou x-api-key) : transmise telle quelle, jamais gardée. Un jeton d'accès va dans x-mar-access-token
   --anthropic            Sert aussi l'API Anthropic native (POST /v1/messages), vers https://api.anthropic.com
   --anthropic-upstream <url>   Autre amont Anthropic (implique --anthropic)
   --gemini               Sert aussi l'API Gemini native (POST /v1beta/models/<m>:generateContent), vers https://generativelanguage.googleapis.com
@@ -348,7 +349,7 @@ async function proxy(args: string[], io: MARCliIO): Promise<number> {
     library: { type: 'string', multiple: true }, 'no-rag': { type: 'boolean' }, 'no-prompt-cache': { type: 'boolean' }, 'cache-control': { type: 'boolean' },
     'allow-origin': { type: 'string', multiple: true }, dir: { type: 'string' },
     anthropic: { type: 'boolean' }, 'anthropic-upstream': { type: 'string' }, gemini: { type: 'boolean' }, 'gemini-upstream': { type: 'string' },
-    'no-openai': { type: 'boolean' }, 'no-audit-log': { type: 'boolean' }
+    'no-openai': { type: 'boolean' }, 'no-audit-log': { type: 'boolean' }, 'passthrough-auth': { type: 'boolean' }
   });
   const upstream = values.upstream ?? (values.ollama ? 'http://localhost:11434/v1' : io.env.MAR_UPSTREAM ?? 'https://api.openai.com/v1');
   const anthropicOn = values.anthropic === true || values['anthropic-upstream'] !== undefined;
@@ -358,22 +359,27 @@ async function proxy(args: string[], io: MARCliIO): Promise<number> {
   const geminiKey = io.env.MAR_GEMINI_API_KEY ?? io.env.GEMINI_API_KEY ?? io.env.GOOGLE_API_KEY;
   const apiKey = io.env.MAR_UPSTREAM_API_KEY ?? io.env.OPENAI_API_KEY;
   const accessToken = io.env.MAR_ACCESS_TOKEN;
+  // --passthrough-auth : le proxy ne garde aucune clé. Les clés d'environnement, si elles existent, sont ignorées et signalées.
+  const passthrough = values['passthrough-auth'] === true;
+  if (passthrough && values.ollama) throw new UsageError('--passthrough-auth ne se combine pas avec --ollama (aucune clé à transmettre)');
+  if (passthrough && [apiKey, anthropicKey, geminiKey].some((k) => k !== undefined)) io.err('⚠ --passthrough-auth : les clés de l\'environnement sont ignorées ; la clé du client est transmise telle quelle.\n');
+  const keyOf = (k: string | undefined): string | undefined => (passthrough ? undefined : k);
   const store = openStore(values.dir, io);
   const p = new MAROpenAIProxy({
     store, upstreamUrl: values['no-openai'] ? undefined : upstream.replace(/\/+$/, ''),
     upstreams: {
-      ...(anthropicOn ? { anthropic: { url: values['anthropic-upstream']?.replace(/\/+$/, ''), apiKey: anthropicKey } } : {}),
-      ...(geminiOn ? { gemini: { url: values['gemini-upstream']?.replace(/\/+$/, ''), apiKey: geminiKey } } : {})
+      ...(anthropicOn ? { anthropic: { url: values['anthropic-upstream']?.replace(/\/+$/, ''), apiKey: keyOf(anthropicKey) } } : {}),
+      ...(geminiOn ? { gemini: { url: values['gemini-upstream']?.replace(/\/+$/, ''), apiKey: keyOf(geminiKey) } } : {})
     },
     turnLog: values['no-audit-log'] ? undefined : new MARTurnLog(path.join(path.resolve(io.cwd, values.dir ?? '.mar'), 'turns')),
-    apiKey: values.ollama ? undefined : apiKey, accessToken: values.ollama ? undefined : accessToken,
+    apiKey: values.ollama ? undefined : keyOf(apiKey), accessToken: values.ollama ? undefined : accessToken, passthroughAuth: passthrough,
     windowSize: intOpt(values['window-size'], '--window-size', 4000), rag: defaultRag(io, values['no-rag']), libraries: values.library ?? [MAR_DEFAULT_LIBRARY],
     autoWindow: values['auto-window'], promptCache: values['no-prompt-cache'] ? false : true, cacheControl: values['cache-control'], allowedOrigins: values['allow-origin'],
     fetch: io.fetch, onWarning: (m) => io.err(`⚠ ${m}\n`)
   });
   const { url } = await p.listen(intOpt(values.port, '--port', 8080), values.host ?? '127.0.0.1');
-  io.out(`MAR proxy actif : ${url}\n${values['no-openai'] ? '' : `  API cible (OpenAI) : ${upstream}\n`}${anthropicOn ? `  Anthropic natif : ${url.replace(/\/v1$/, '')}/v1/messages -> ${values['anthropic-upstream'] ?? 'https://api.anthropic.com'}\n` : ''}${geminiOn ? `  Gemini natif : ${url.replace(/\/v1$/, '')}/v1beta/models/<modèle>:generateContent -> ${values['gemini-upstream'] ?? 'https://generativelanguage.googleapis.com'}\n` : ''}  Clé de l'API : ${values.ollama ? 'inutile (Ollama)' : apiKey ? 'lue dans l\'environnement' : 'absente (la clé envoyée par le client sera transmise)'}\n`);
-  if (apiKey && !accessToken && !values.ollama) io.err('⚠ Une clé est configurée sans MAR_ACCESS_TOKEN : tout programme de cet ordinateur peut l\'utiliser via le proxy.\n');
+  io.out(`MAR proxy actif : ${url}\n${values['no-openai'] ? '' : `  API cible (OpenAI) : ${upstream}\n`}${anthropicOn ? `  Anthropic natif : ${url.replace(/\/v1$/, '')}/v1/messages -> ${values['anthropic-upstream'] ?? 'https://api.anthropic.com'}\n` : ''}${geminiOn ? `  Gemini natif : ${url.replace(/\/v1$/, '')}/v1beta/models/<modèle>:generateContent -> ${values['gemini-upstream'] ?? 'https://generativelanguage.googleapis.com'}\n` : ''}  Clé de l'API : ${values.ollama ? 'inutile (Ollama)' : passthrough ? 'celle du client, transmise telle quelle (--passthrough-auth)' : apiKey ? 'lue dans l\'environnement' : 'absente (la clé envoyée par le client sera transmise)'}\n${passthrough && accessToken ? '  Jeton d\'accès : en-tête x-mar-access-token (jamais relayé à l\'amont)\n' : ''}`);
+  if (keyOf(apiKey) && !accessToken && !values.ollama) io.err('⚠ Une clé est configurée sans MAR_ACCESS_TOKEN : tout programme de cet ordinateur peut l\'utiliser via le proxy.\n');
   await new Promise<void>((resolve) => { if (io.signal?.aborted) return resolve(); io.signal?.addEventListener('abort', () => resolve(), { once: true }); });
   await p.close();
   io.out('Proxy arrêté.\n');
