@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>MAR Observateur</title>
+  <style>
+    body { font: 14px/1.4 system-ui, sans-serif; width: 320px; margin: 0; padding: 14px; color: #1c1c1c; }
+    h1 { font-size: 16px; margin: 0 0 6px; }
+    p { margin: 6px 0; }
+    .muted { color: #666; font-size: 12px; }
+    button { display: block; width: 100%; margin: 6px 0; padding: 7px; font: inherit; cursor: pointer; }
+    code { font-size: 11px; background: #f2f2f2; padding: 1px 3px; border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <h1>MAR Observateur</h1>
+  <p class="muted">Rien n'est envoyé. Le journal reste dans ce navigateur, sans chiffrement.</p>
+  <p id="status">Lecture du journal…</p>
+  <button id="verify" type="button">Vérifier la chaîne</button>
+  <button id="export" type="button">Exporter le journal (JSON)</button>
+  <button id="clear" type="button">Vider le journal</button>
+  <p class="muted">Vérifier un export hors navigateur : <code>node extension/tools/verify-journal.mjs fichier.json</code></p>
+  <script src="popup.js"></script>
+</body>
+</html>

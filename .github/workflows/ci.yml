@@ -31,6 +31,7 @@ jobs:
           fi
       - run: npm run typecheck
       - run: npm test
+      - run: npm run test:extension
       - run: npm run build
       - run: npm run example
       - run: npm pack --dry-run
