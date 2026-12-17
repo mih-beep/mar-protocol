@@ -21,6 +21,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les ver
 - Sessions : `SESSION_RE` est définie une seule fois (`src/portable.ts`). Une nouvelle session en collision de casse avec une session existante est refusée à la création ; rien n'est renommé.
 
 ### Ajouté
+- `--passthrough-auth` (`mar proxy`, option `passthroughAuth`) : le proxy ne garde aucune clé fournisseur ; la clé du client traverse telle quelle. Avec `MAR_ACCESS_TOKEN`, le jeton passe par `x-mar-access-token`, jamais relayé à l'amont. Incompatible avec `--ollama` et avec une clé configurée.
+- Extension navigateur `extension/` (« MAR Observateur », Manifest V3, expérimentale) : observation locale de quatre sites, sceau SHA-256 de chaque échange, export et vérification hors navigateur (`extension/tools/verify-journal.mjs`). Aucun réseau, aucune réécriture de requête. Non testée dans un navigateur réel.
+- Application Android : workflow `.github/workflows/android.yml` (APK de débogage joint à la release d'un tag `android-v*`, non exécuté ici) et script `apply:overlay`.
 - `mar doctor [--dir] [--app]` : lecture seule. Signale les sessions dont les noms ne diffèrent que par la casse, dans le store local et dans le store de l'application (`sessions.json`), avec code de sortie 1 si collision ou si `sessions.json` est illisible ou relu depuis `.bak`.
 
 ### Corrigé

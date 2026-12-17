@@ -115,6 +115,7 @@ mar proxy --anthropic --no-openai              # Anthropic seul
 * **Streaming** : le flux SSE est relayé morceau par morceau, sans tampon ; une copie est lue pour sceller la réponse finale. Un client qui se déconnecte en cours de flux ne scelle rien.
 * **Cache de préfixe.** OpenAI et Anthropic mettent en cache le *début* d'une requête. Le contexte est donc construit en deux parties : un **préfixe stable** (système + historique en blocs alignés, identique d'un tour à l'autre, qui ne grandit que quand un bloc se complète), puis une **partie variable** (derniers échanges, passages du RAG, votre question). Le RAG ne touche jamais au préfixe. `--cache-control` ajoute `cache_control: {type: "ephemeral"}` sur son dernier message pour les amonts de type Anthropic (non validé contre un vrai point d'accès Anthropic ; ne pas l'activer pour OpenAI).
 * La mémoire est celle de MAR : l'historique que le client renvoie est remplacé par le contexte vérifié. Une conversation dont des tours *précédents* contiennent des images ou des appels d'outils est transmise intacte et non mémorisée (`x-mar-passthrough` en donne la raison), plutôt que de les perdre en silence (`nonTextHistory: 'drop'` change ce choix).
+* **Mode clé du client** (`mar proxy --passthrough-auth`) : le proxy ne détient aucune clé fournisseur. L'en-tête `Authorization` (ou `x-api-key`) du client traverse le proxy tel quel et n'est jamais gardé. Si vous définissez aussi `MAR_ACCESS_TOKEN`, le client envoie le jeton du proxy dans l'en-tête `x-mar-access-token`, qui n'est jamais relayé à l'amont. Incompatible avec `--ollama` et avec une clé configurée.
 * **Sécurité** : écoute 127.0.0.1 seulement, refuse les en-têtes `Host` étrangers, exige `application/json`, ne répond au pré-vol CORS que pour les origines listées. Avec une clé d'API configurée, ajoutez `MAR_ACCESS_TOKEN`, sinon tout programme local peut dépenser votre clé. HTTP en clair, sans TLS.
 
 ## Le dossier d'audit : voir ce que l'IA a lu et répondu
@@ -173,11 +174,17 @@ Commande pour déclencher la compilation :
 git tag -a android-v0.1 -m "APK de test" && git push origin android-v0.1
 ```
 
-Clients compatibles : l'application fait tourner le proxy sur l'appareil lui-même (`http://127.0.0.1:8080/v1`, API compatible OpenAI). Tout client de cet appareil configuré avec une URL de base compatible OpenAI peut s'y connecter. L'interception des applications Claude, ChatGPT ou Gemini n'est pas dans cette version : elle est prévue au plus tôt pour la v3.2, avec un VPN Android et une autorité de certification.
+Clients compatibles : l'application fait tourner le proxy sur l'appareil lui-même (`http://127.0.0.1:8080/v1`, API compatible OpenAI). Tout client de cet appareil configuré avec une URL de base compatible OpenAI peut s'y connecter. L'APK n'intercepte rien. L'interception des applications Claude, ChatGPT ou Gemini sur Android (VPN et autorité de certification) est prévue au plus tôt pour la v3.2.
 
 Non vérifié : le workflow n'a jamais été exécuté dans ce projet, et l'APK n'a pas été installé sur un appareil.
 
+#### Extension navigateur : MAR Observateur (expérimentale, observation seule)
+
+`extension/` est une extension Manifest V3. Elle observe la dernière question et réponse de claude.ai, chatgpt.com et gemini.google.com une fois la réponse terminée, et scelle chaque échange dans une chaîne de hachages SHA-256 conservée dans le navigateur. Elle n'envoie rien, ne réécrit aucune requête et ne réduit ni les tokens ni les quotas. La chaîne n'est pas signée : elle montre qu'un journal n'a pas été modifié, pas qui l'a écrit. Ses sélecteurs de page ne sont pas vérifiés et elle n'a pas tourné dans un vrai navigateur. Vérifiez un export hors navigateur avec `node extension/tools/verify-journal.mjs <fichier>`. Détails et limites : [extension/README.md](extension/README.md).
+
 ## Limites honnêtes
+
+* **L'extension navigateur n'a pas tourné dans un vrai navigateur.** Ses sélecteurs de page sont non vérifiés (`extension/adapters.js`), et le journal scellé est stocké en clair dans le profil du navigateur. Sa logique et ses garde-fous ne sont testés que sous Node.
 
 * **Le store est sur disque** (`MARDiskStore` : `index.jsonl`, `checkpoints/`, `content/`, lecture à la demande, RAM bornée ; mesuré par `npm run bench:disk` : 100 000 messages, RAM du store d'environ 0,4 Mo après une lecture vérifiée de la fin, environ 3 Mo après lecture de tout l'historique). Il est **mono-écrivain** : un seul processus à la fois par dossier. La première vérification d'une très longue chaîne lit une fois chaque checkpoint (O(profondeur)) ; les tours suivants sont en O(1).
 * **Le RAG par défaut est basique** : plein texte lexical (SQLite FTS5 via le module intégré `node:sqlite`, Node ≥ 22.5, encore signalé expérimental). Il ne trouve pas les synonymes. Branchez un RAG vectoriel via `MAR_RAG_Interface` pour du sémantique.
