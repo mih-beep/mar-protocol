@@ -8,8 +8,16 @@ Application Capacitor 9 (TypeScript sans framework d'interface) qui embarque le 
 |---|---|
 | Logique (réglages, curseur, RAG, badge, valise, contrôleur) | testée (`tests/android-app.test.ts`) |
 | Moteur embarqué (`nodejs-project/handler.mjs`) exécuté avec le vrai SDK | testé via un canal en mémoire, sous Node 22 |
-| Pont JavaScript du plugin `@capawesome/capacitor-nodejs` (0.4, Capacitor 9, Node.js 24.5) | écrit d'après sa documentation, **non vérifié** sur appareil : la correspondance des arguments de `channel.on` côté Node n'est pas documentée |
-| Workflow `android.yml` avec Capacitor 9 | **non exécuté** avec cette version : à confirmer au premier run vert sur GitHub Actions |
+| Pont JavaScript du plugin `@capawesome/capacitor-nodejs` (0.4, Capacitor 9, Node.js 24.5) | écrit d'après sa documentation (côté Node : `channel.on('nom', (...args) => …)`), **non vérifié** sur appareil |
+| Workflow `android.yml` avec Capacitor 9 | **exécuté** sur le tag `android-v0.7` : compilation verte en CI. Ce n'est pas un test sur appareil |
+
+## Versions
+
+| Version | Compilation (CI) | Test sur appareil |
+|---|---|---|
+| v0.7 | ✅ compile | ⏳ à tester sur appareil |
+
+L'APK v0.7 a été compilé en CI le 17 déc. 2026. Il n'a pas encore été testé sur appareil.
 | Journal du moteur, diagnostic (mode expert), carte d'erreur, préfixe `[MAR]` | testés (`app-android/test/journal.test.ts`) ; l'affichage sur appareil est **non vérifié** |
 | Exécution sur un appareil | **non testée** |
 
@@ -28,8 +36,9 @@ Si une étape échoue sur votre machine ou dans le workflow, signalez le message
 
 ## Prérequis
 
-- Node ≥ 24 et npm sur la machine de build (Capacitor 9 l'exige) ; JDK 21 ; Android SDK avec les plateformes 34, 35 et 37 et `ANDROID_HOME` défini.
+- Node ≥ 24 et npm sur la machine de build (Capacitor 9 l'exige) ; JDK 21 ; Android SDK avec les plateformes 34, 35 et 36 (celles qu'installe le workflow) et `ANDROID_HOME` défini.
 - Le dépôt installé : `npm ci` à la racine (les dépendances `diff` et le SDK compilé sont copiés depuis là).
+- Le fichier `app-android/package-lock.json` n'est pas encore versionné : le workflow le signale et fait `npm install` (non reproductible). Pour le fixer : `npm install --package-lock-only` dans `app-android/` et à la racine, puis committer les deux lockfiles. Le workflow passera seul à `npm ci`.
 
 ## Construire l'APK de débogage
 
