@@ -9,3 +9,5 @@ input[type=range] { flex: 1; min-width: 160px; } button { padding: 10px 14px; fo
 .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; } .dot.on { background: var(--ok); } .dot.off { background: var(--bad); }
 .badge { padding: 6px 12px; border-radius: 99px; color: #fff; font-weight: 600; } .badge.green { background: var(--ok); } .badge.red { background: var(--bad); } .badge.gray { background: var(--mute); }
 code { word-break: break-all; }
+.top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .top h1 { margin-right: auto; }
+.log { background: #8881; padding: 8px; border-radius: 6px; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 12px/1.4 ui-monospace, monospace; }

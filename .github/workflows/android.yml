@@ -1,8 +1,8 @@
 name: Android APK
 
 # Compile l'APK de débogage quand un tag android-v* est poussé, puis le joint à la release de ce tag.
-# Version de test : l'APK n'est pas signé pour une diffusion. Ce workflow n'a pas été exécuté ;
-# seule la syntaxe YAML a été vérifiée (PyYAML), voir le rapport de livraison.
+# Version de test : l'APK n'est pas signé pour une diffusion.
+# État : exécuté sur android-v0.7, compilation verte. L'APK n'a pas été testé sur un appareil.
 
 on:
   push:
@@ -44,6 +44,10 @@ jobs:
             npm install
           fi
           npm run build
+
+      # Journal du moteur et démarrage Node (logique pure) : échoue vite, avant la compilation Gradle.
+      - name: Tests du journal et du démarrage du moteur
+        run: node --import tsx --test app-android/test/journal.test.ts
 
       - name: Installer les dépendances de l'application Android
         working-directory: app-android

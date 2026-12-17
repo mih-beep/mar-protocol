@@ -1,23 +1,27 @@
 /**
- * Interface : un écran d'accueil et quatre panneaux. DOM construit en TypeScript (pas de framework), texte inséré par `textContent`
- * (jamais d'HTML issu de données). Toute la logique est dans ../logic et testée sans Android.
+ * Interface : un écran d'accueil, quatre panneaux, un journal du moteur (tous modes) et un diagnostic (mode expert).
+ * DOM construit en TypeScript (pas de framework), texte inséré par `textContent` (jamais d'HTML issu de données).
+ * Toute la logique est dans ../logic et testée sans Android.
  */
 import { MockBackend } from '../backend/mock.js';
 import { NodeMobileBackend, nodejsChannel, startNodejs, type NodejsPluginLike } from '../backend/nodemobile.js';
 import type { MARBackend } from '../backend/types.js';
 import { memoryBadge, type Badge } from '../logic/badge.js';
 import { Controller } from '../logic/controller.js';
+import { Journal, captureJsErrors, isExpert, setExpert, type EventTargetLike } from '../logic/journal.js';
 import { ragOptions, type RuntimeCapabilities } from '../logic/rag.js';
 import { WINDOW_PRESETS, proxyUrl, type RagMode } from '../logic/settings.js';
 import { exportValise, importValise } from '../logic/valise.js';
+import { h } from './dom.js';
+import { diagnosticView, engineErrorView, journalView } from './diagnostics.js';
 
-type Child = Node | string;
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<Record<string, string | boolean>> = {}, ...kids: Child[]): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) { if (typeof v === 'boolean') (e as unknown as Record<string, unknown>)[k] = v; else e.setAttribute(k, v as string); }
-  e.append(...kids);
-  return e;
-}
+/** Clés à masquer dans le journal : la clé d'API réglée par l'utilisateur, lue à chaque écriture. */
+let liveSecrets: () => string[] = () => [];
+/** Journal de la session, créé avant tout le reste pour garder le début du démarrage. */
+const journal = new Journal({ secrets: () => liveSecrets() });
+if (typeof window !== 'undefined') captureJsErrors(window as unknown as EventTargetLike, journal);
+
+interface CapacitorLike { isNativePlatform?: () => boolean; getPlatform?: () => string; Plugins?: Record<string, unknown> }
 
 /**
  * Dans l'app Android : le moteur réel (Node embarqué). Aucun repli sur le moteur factice : si le moteur ne démarre pas, l'erreur est affichée.
@@ -26,13 +30,33 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<Record<
 async function pickBackend(): Promise<MARBackend> {
   // Pas d'import de paquet ici : l'interface est servie en modules ES sans bundler (CSP script-src 'self').
   // Capacitor expose ses plugins sur window.Capacitor.Plugins, à partir du fichier généré par cap sync.
-  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean; Plugins?: Record<string, unknown> } }).Capacitor;
-  if (!cap?.isNativePlatform?.()) return new MockBackend({ nodeVersion: 'aperçu', sqliteFts: true, embeddings: false });
-  const plugin = cap.Plugins?.Nodejs as NodejsPluginLike | undefined;
-  if (!plugin) throw new Error("plugin Nodejs absent de l'APK (vérifiez capacitor.config.json et cap sync)");
-  const backend = new NodeMobileBackend(nodejsChannel(plugin));
-  await startNodejs(plugin);
+  const cap = (window as unknown as { Capacitor?: CapacitorLike }).Capacitor;
+  if (!cap?.isNativePlatform?.()) {
+    journal.add('info', "aperçu dans un navigateur : moteur factice (l'APK utilise le vrai moteur)");
+    return new MockBackend({ nodeVersion: 'aperçu', sqliteFts: true, embeddings: false });
+  }
+  const plugin = cap.Plugins?.Nodejs as (NodejsPluginLike & { version?: unknown }) | undefined;
+  journal.setEngine({
+    platform: cap.getPlatform?.(),
+    pluginPresent: plugin !== undefined,
+    pluginVersion: typeof plugin?.version === 'string' ? plugin.version : undefined,
+  });
+  if (!plugin) {
+    journal.add('error', "plugin Nodejs absent de l'APK");
+    throw new Error("plugin Nodejs absent de l'APK (vérifiez capacitor.config.json et cap sync)");
+  }
+  const backend = new NodeMobileBackend(nodejsChannel(plugin, journal));
+  await startNodejs(plugin, { journal });
   return backend;
+}
+
+/** Le moteur ne démarre pas : carte d'erreur, avec accès au journal et copie de l'erreur. */
+function showEngineError(root: HTMLElement, error: unknown): void {
+  const message = error instanceof Error ? error.message : String((error as { message?: unknown } | null)?.message ?? error);
+  const card = engineErrorView(message, journal, () => {
+    root.replaceChildren(h('h1', {}, 'MAR'), journalView(journal, () => showEngineError(root, error)));
+  });
+  root.replaceChildren(h('h1', {}, 'MAR'), card);
 }
 
 export async function mount(root: HTMLElement): Promise<void> {
@@ -40,12 +64,19 @@ export async function mount(root: HTMLElement): Promise<void> {
   try {
     backend = await pickBackend();
   } catch (e) {
-    root.replaceChildren(h('h1', {}, 'MAR'), h('p', { class: 'err' }, `Le moteur embarqué n'a pas démarré : ${e instanceof Error ? e.message : String(e)}`));
+    showEngineError(root, e);
     return;
   }
   const ctl = new Controller(backend, localStorage);
+  liveSecrets = () => [ctl.settings.apiKey];
   const caps: RuntimeCapabilities | null = await backend.capabilities().catch(() => null);
   const s = () => ctl.settings;
+
+  // --- barre du haut : journal (tous modes), diagnostic (mode expert) ---
+  const journalBtn = h('button', {}, 'Journal');
+  const diagBtn = h('button', {}, 'Diagnostic');
+  diagBtn.hidden = !isExpert(localStorage);
+  const top = h('header', { class: 'top' }, h('h1', {}, 'MAR'), journalBtn, diagBtn);
 
   // --- accueil / configuration ---
   const upstream = h('input', { type: 'url', value: s().upstreamUrl, autocomplete: 'off' });
@@ -53,9 +84,12 @@ export async function mount(root: HTMLElement): Promise<void> {
   const key = h('input', { type: 'password', value: s().apiKey, autocomplete: 'off', placeholder: 'clé API (service cloud seulement)' });
   const save = () => ctl.configure({ upstreamUrl: upstream.value, model: model.value, apiKey: key.value });
   for (const i of [upstream, model, key]) i.addEventListener('change', save);
+  const expert = h('input', { type: 'checkbox', checked: isExpert(localStorage) });
+  expert.addEventListener('change', () => { setExpert(localStorage, expert.checked); diagBtn.hidden = !expert.checked; });
   const home = h('section', {}, h('h2', {}, 'Configuration'),
     h('p', { class: 'note' }, "Tout reste sur ce téléphone : mémoire, fichier .mar, recherche, proxy. Aucun compte, aucune télémétrie, aucun serveur central."),
-    h('label', {}, 'API cible (votre moteur local, ou un service cloud en https)', upstream), h('label', {}, 'Modèle', model), h('label', {}, 'Clé API', key));
+    h('label', {}, 'API cible (votre moteur local, ou un service cloud en https)', upstream), h('label', {}, 'Modèle', model), h('label', {}, 'Clé API', key),
+    h('label', { class: 'row' }, expert, 'Mode expert : affiche le diagnostic moteur (utile pour un signalement)'));
 
   // --- panneau 1 : proxy ---
   const dot = h('span', { class: 'dot' }); const state = h('span', {}); const urlBox = h('code', {}, proxyUrl(s().port)); const err = h('p', { class: 'err' });
@@ -111,7 +145,12 @@ export async function mount(root: HTMLElement): Promise<void> {
   });
   const p4 = h('section', {}, h('h2', {}, '4 · Valise .mar'), h('div', { class: 'row' }, imp, exp, badge), detail, file);
 
-  root.replaceChildren(h('h1', {}, 'MAR'), home, p1, p2, p3, p4);
+  // --- navigation : l'accueil, le journal, le diagnostic ; les panneaux gardent leur état ---
+  const mainNodes = [home, p1, p2, p3, p4];
+  const showMain = () => root.replaceChildren(top, ...mainNodes);
+  journalBtn.addEventListener('click', () => root.replaceChildren(top, journalView(journal, showMain)));
+  diagBtn.addEventListener('click', () => root.replaceChildren(top, diagnosticView(journal, showMain)));
+  showMain();
   await ctl.refresh(); paintProxy(); paintWin(); paintRag();
 }
 

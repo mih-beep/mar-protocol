@@ -10,6 +10,7 @@ Application Capacitor 9 (TypeScript sans framework d'interface) qui embarque le 
 | Moteur embarqué (`nodejs-project/handler.mjs`) exécuté avec le vrai SDK | testé via un canal en mémoire, sous Node 22 |
 | Pont JavaScript du plugin `@capawesome/capacitor-nodejs` (0.4, Capacitor 9, Node.js 24.5) | écrit d'après sa documentation, **non vérifié** sur appareil : la correspondance des arguments de `channel.on` côté Node n'est pas documentée |
 | Workflow `android.yml` avec Capacitor 9 | **non exécuté** avec cette version : à confirmer au premier run vert sur GitHub Actions |
+| Journal du moteur, diagnostic (mode expert), carte d'erreur, préfixe `[MAR]` | testés (`app-android/test/journal.test.ts`) ; l'affichage sur appareil est **non vérifié** |
 | Exécution sur un appareil | **non testée** |
 
 Si une étape échoue sur votre machine ou dans le workflow, signalez le message d'erreur exact.
@@ -62,17 +63,41 @@ Installation directe : `adb install -r android/app/build/outputs/apk/debug/app-d
 
 Les clés d'API saisies restent dans le stockage local de l'application ; elles ne sont jamais écrites dans le `.mar`.
 
+## Collecter les logs en cas de problème
+
+Si le moteur ne démarre pas, ou si une réponse ne vient pas :
+
+1. Dans l'application, touchez **Journal** en haut de l'écran. Vous voyez les 20 derniers événements du moteur (démarrage, « ready », réponses, erreurs) et les 10 dernières erreurs de la page. Les lignes apparaissent en direct.
+2. Touchez **Copier les logs** et collez le texte dans votre signalement : une ligne par événement, avec l'heure.
+3. En mode expert (case « Mode expert » dans la configuration), **Diagnostic** indique l'état du démarrage, la version du plugin si elle est exposée, le dossier du moteur (`nodeDir`) et l'erreur brute de `start()`. **Copier le diagnostic** le met dans le presse-papiers.
+
+Si l'app ne démarre pas du tout, la carte « Le moteur Node.js n'a pas démarré » propose **Voir les logs** et **Copier l'erreur** (message, diagnostic et fin du journal).
+
+Les clés d'API et les contenus de messages n'apparaissent jamais dans le journal. Rien n'est envoyé automatiquement : les logs restent sur le téléphone.
+
+Depuis un ordinateur, avec le débogage USB activé :
+
+```bash
+adb logcat | grep "\[MAR\]"
+```
+
+Les lignes de l'app commencent par `[MAR]` (par exemple `[MAR] start: appel de Nodejs.start()`). Le filtre porte sur ce texte, pas sur un tag : les messages de la page passent par le canal de console du WebView, dont le tag dépend de sa version. `adb logcat -s MAR:*` ne capte donc rien. Le journal natif du plugin Node n'est pas filtré par ce motif : gardez `adb logcat` complet si vous le cherchez.
+
 ## Architecture
 
 ```
-src/logic/        logique pure (testée sans Android)
-src/backend/      interface Backend, MockBackend, NodeMobileBackend (canal mar:req / mar:res, octets en base64), nodejsChannel (pont du plugin)
-src/ui/main.ts    accueil + 4 panneaux ; démarrage du moteur et attente de « ready »
-nodejs-project/   moteur Node embarqué : handler.mjs (méthodes), main.mjs (canal bridge)
+src/logic/        logique pure (testée sans Android) ; journal.ts : journal moteur, diagnostic, préfixe [MAR]
+src/backend/      interface Backend, MockBackend, NodeMobileBackend (canal mar:req / mar:res, octets en base64),
+                  nodejsChannel (pont du plugin), startNodejs (étapes journalisées, état du démarrage)
+src/ui/main.ts    accueil + 4 panneaux ; démarrage du moteur, barre « Journal » / « Diagnostic », carte d'erreur
+src/ui/diagnostics.ts  vues du journal, du diagnostic et de la carte d'erreur ; src/ui/dom.ts : aides DOM et copie
+nodejs-project/   moteur Node embarqué : handler.mjs (méthodes), main.mjs (canal bridge, erreurs relayées)
 scripts/          prepare-node.mjs (www/nodejs), copy-web.mjs, apply-overlay.mjs (manifeste)
 android-overlay/  permissions et service à fusionner dans le manifeste généré
+test/             journal.test.ts (format des logs, démarrage, canal ; lancé par le workflow)
 ```
 
 ## Tests
 
-Depuis la racine du dépôt : `npm test` (inclut `tests/android-app.test.ts`).
+- Depuis la racine du dépôt : `npm test` (inclut `tests/android-app.test.ts`).
+- Journal et démarrage : `node --import tsx --test app-android/test/journal.test.ts` (aussi lancé par `android.yml`).

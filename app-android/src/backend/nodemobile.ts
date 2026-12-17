@@ -1,9 +1,9 @@
 /**
  * Pont avec le Node embarqué (plugin `@capawesome/capacitor-nodejs`, Node.js 24.5 : `node:sqlite` y est natif).
  *
- * NON VALIDÉ sur un appareil. La documentation du plugin décrit l'événement JavaScript « message » (eventName, args : tableau),
- * mais pas la correspondance des arguments côté Node : `payloadOf` accepte donc les deux formes possibles (valeur seule ou tableau à un élément).
- * Le protocole du canal, lui, est testé (tests/android-app.test.ts) contre le vrai gestionnaire, via un canal en mémoire.
+ * NON VALIDÉ sur un appareil. La documentation du plugin (capawesome.io, page Node.js) donne : côté page, `send({ eventName, args })`
+ * et l'événement « message » ; côté Node, `channel.on('nom', (...args) => …)`. `payloadOf` accepte donc aussi bien la valeur seule que le tableau à un élément.
+ * Le protocole du canal est testé (tests/android-app.test.ts) contre le vrai gestionnaire, via un canal en mémoire.
  * Protocole : requête { id, method, params } sur l'événement « mar:req » ; réponse { id, ok, result | error } sur « mar:res ».
  * Les octets (.mar) circulent en base64 (le canal ne porte que du JSON).
  */
@@ -11,6 +11,7 @@ import type { MARBackend, ProxyStatus } from './types.js';
 import type { ProxyConfig } from '../logic/settings.js';
 import type { RuntimeCapabilities } from '../logic/rag.js';
 import type { VerifyResult } from '../logic/badge.js';
+import { Journal, summarizeMessage } from '../logic/journal.js';
 
 export interface NodeChannel {
   send(event: string, payload: unknown): void | Promise<void>;
@@ -66,15 +67,30 @@ export interface NodejsPluginLike {
   addListener(eventName: 'message' | 'ready', listener: (event: unknown) => void): Promise<unknown>;
 }
 
+/** Texte d'une erreur, qu'elle soit une `Error`, un objet `{ message }` ou autre chose. */
+const messageOf = (e: unknown): string => {
+  if (e instanceof Error) return e.message;
+  const m = (e as { message?: unknown } | null)?.message;
+  return typeof m === 'string' ? m : String(e);
+};
+
 /**
  * Relie NodeChannel au plugin Capawesome. Le plugin livre tous les messages sur l'événement « message » : on les répartit par eventName.
  * Le listener « message » doit être enregistré avant `start()` (c'est l'ordre utilisé dans ui/main.ts).
+ * Avec `journal`, chaque message du moteur est journalisé sans ses valeurs (voir summarizeMessage).
  */
-export function nodejsChannel(plugin: NodejsPluginLike): NodeChannel {
+export function nodejsChannel(plugin: NodejsPluginLike, journal?: Journal): NodeChannel {
   const listeners = new Map<string, Array<(payload: unknown) => void>>();
   void plugin.addListener('message', (event: unknown) => {
     const e = event as { eventName?: string; args?: unknown };
-    for (const l of listeners.get(e.eventName ?? '') ?? []) l(payloadOf(e.args));
+    const name = e.eventName ?? '';
+    const payload = payloadOf(e.args);
+    journal?.add(name === 'mar:error' ? 'error' : 'message', summarizeMessage(name, payload));
+    if (name === 'mar:ready') {
+      const node = (payload as { node?: unknown } | null)?.node;
+      if (typeof node === 'string') journal?.setEngine({ nodeVersion: node });
+    }
+    for (const l of listeners.get(name) ?? []) l(payload);
   });
   return {
     send: async (eventName, payload) => { await plugin.send({ eventName, args: [payload] }); },
@@ -82,22 +98,56 @@ export function nodejsChannel(plugin: NodejsPluginLike): NodeChannel {
   };
 }
 
+export interface StartOptions {
+  /** Délai d'attente du « ready » après start(), en ms. */
+  timeoutMs?: number;
+  /** Journal où consigner chaque étape (et l'état du moteur). */
+  journal?: Journal;
+}
+
 /**
  * Démarre le Node embarqué et attend qu'il soit prêt : le plugin n'accepte aucun envoi avant (« send » n'est disponible qu'une fois prêt).
  * Le listener « ready » est posé avant start(). Un redémarrage après recréation de l'activité renvoie NODE_ALREADY_RUNNING : ce n'est pas une erreur.
+ * Chaque étape est consignée dans le journal ; un échec laisse l'état (erreur_start ou delai_depasse) et son message dans le diagnostic.
  */
-export async function startNodejs(plugin: NodejsPluginLike, timeoutMs = 60_000): Promise<void> {
+export async function startNodejs(plugin: NodejsPluginLike, opts: StartOptions = {}): Promise<void> {
+  const { timeoutMs = 60_000, journal } = opts;
+  journal?.setEngine({ pluginPresent: true, state: 'non_demarre' });
   let markReady!: () => void;
   const ready = new Promise<void>((resolve) => { markReady = () => resolve(); });
-  await plugin.addListener('ready', () => markReady());
+  await plugin.addListener('ready', () => {
+    journal?.add('ready', 'événement « ready » du plugin');
+    journal?.setEngine({ state: 'ready_recu' });
+    markReady();
+  });
+  journal?.add('start', 'appel de Nodejs.start()');
+  journal?.setEngine({ state: 'start_appele' });
   try {
     await plugin.start();
   } catch (e) {
     const code = (e as { code?: string }).code ?? String(e);
-    if (!code.includes('NODE_ALREADY_RUNNING')) throw e;
+    if (!code.includes('NODE_ALREADY_RUNNING')) {
+      const message = messageOf(e);
+      journal?.add('error', `start() a échoué : ${message}`);
+      journal?.setEngine({ state: 'erreur_start', startError: message });
+      throw e;
+    }
+    journal?.add('info', 'moteur déjà lancé (NODE_ALREADY_RUNNING) : rien à relancer');
   }
-  if ((await plugin.isReady()).ready) return;
+  if ((await plugin.isReady()).ready) {
+    journal?.setEngine({ state: 'ready_recu' });
+    return;
+  }
   let timer!: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`le moteur MAR ne répond pas après ${timeoutMs / 1000} s`)), timeoutMs); });
-  try { await Promise.race([ready, timeout]); } finally { clearTimeout(timer); }
+  try {
+    await Promise.race([ready, timeout]);
+  } catch (e) {
+    const message = messageOf(e);
+    journal?.add('error', message);
+    journal?.setEngine({ state: 'delai_depasse', startError: message });
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
