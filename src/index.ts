@@ -35,3 +35,5 @@ export * from './tsa.js';
 export * from './revocation.js';
 export * from './sync.js';
 export * from './autowindow.js';
+export * from './human-error.js';
+export * from './ux-vocabulary.js';

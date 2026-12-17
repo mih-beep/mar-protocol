@@ -15,7 +15,7 @@ import * as http from 'node:http';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { MAROllama, MARContentStore, MARStorage, marExportArchive, marVerifyArchive, marExportFile, marImportFile, marVerifyFile, marScanStore, MARMediaStore, MAROpenAIProxy, MARFileError, MARTurnLog, marBuildAudit, marWriteAudit, marWriteFile, marVerifyAudit, marReadFile, marRedactBinary, marSuggestWindow, zipWrite, decodeMessage, assertWindowSize, checkWindowSize, MAR_DEFAULT_WINDOW, MAR_MIN_WINDOW, MAR_MAX_WINDOW, type MAR_RAG_Interface } from '../src/index.js';
+import { MAROllama, MARContentStore, MARStorage, marExportArchive, marVerifyArchive, marExportFile, marImportFile, marVerifyFile, marScanStore, MARMediaStore, MAROpenAIProxy, MARFileError, MARTurnLog, marBuildAudit, marWriteAudit, marWriteFile, marVerifyAudit, marReadFile, marRedactBinary, marSuggestWindow, zipWrite, decodeMessage, assertWindowSize, checkWindowSize, MAR_DEFAULT_WINDOW, MAR_MIN_WINDOW, MAR_MAX_WINDOW, humanError, type MAR_RAG_Interface } from '../src/index.js';
 import * as fs from 'node:fs';
 import { ModelLibrary, ModelError } from './models.js';
 import { SESSION_RE, assertNewSession, SessionNameError, byCodepoint } from '../src/portable.js';
@@ -262,7 +262,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
           onEvent: (e) => { if (e.type === 'turn' && e.sealed) { titles.clear(); void persist(); } }
         });
         try { const l = await p.listen(opts.proxyPort ?? 8080); proxy = p; proxyInfo = { url: l.url, upstream }; }
-        catch (err) { return send(res, 409, { error: `le proxy n'a pas pu démarrer : ${(err as Error).message}` }); }
+        catch (err) { const h = humanError(err, { port: opts.proxyPort ?? 8080 }); return send(res, 409, { error: h.message, kind: h.kind }); }
         return send(res, 200, { active: true, url: proxyInfo!.url });
       }
       if (method === 'POST' && url.pathname === '/api/proxy/stop') {
@@ -353,8 +353,9 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       return send(res, 404, { error: 'introuvable' });
     } catch (err) {
       if (err instanceof ModelError) return send(res, err.status, { error: err.message });
-      const msg = (err as Error).message ?? 'erreur';
-      return send(res, /\[MAR-Ollama\]/.test(msg) ? 502 : 500, { error: msg });
+      if (process.env.MAR_APP_DEBUG === '1') console.error(err); // trace technique pour le développeur, jamais à l'écran
+      const h = humanError(err);
+      return send(res, h.kind === 'engine-unreachable' || h.kind === 'engine-error' ? 502 : 500, { error: h.message, kind: h.kind });
     }
   });
   server.on('close', () => { void proxy?.close(); });
