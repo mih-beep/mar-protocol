@@ -1,0 +1,5 @@
+# Généré par les scripts de build : ne pas versionner.
+android/
+www/js/
+www/nodejs/
+nodejs-project/mar-protocol/

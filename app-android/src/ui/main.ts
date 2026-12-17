@@ -3,7 +3,7 @@
  * (jamais d'HTML issu de données). Toute la logique est dans ../logic et testée sans Android.
  */
 import { MockBackend } from '../backend/mock.js';
-import { NodeMobileBackend, type NodeChannel } from '../backend/nodemobile.js';
+import { NodeMobileBackend, nodejsChannel, startNodejs, type NodejsPluginLike } from '../backend/nodemobile.js';
 import type { MARBackend } from '../backend/types.js';
 import { memoryBadge, type Badge } from '../logic/badge.js';
 import { Controller } from '../logic/controller.js';
@@ -19,20 +19,30 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<Record<
   return e;
 }
 
-/** Le moteur réel (Node embarqué) dans l'app Android ; un moteur factice dans un navigateur (aperçu, `?mock=1`). */
-function pickBackend(): MARBackend {
-  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean; Plugins?: Record<string, any> } }).Capacitor;
-  const plugin = cap?.Plugins?.CapacitorNodeJS;
-  if (cap?.isNativePlatform?.() && plugin) {
-    const ch: NodeChannel = { send: (event, payload) => plugin.send({ eventName: event, args: [payload] }), on: (event, l) => { plugin.addListener(event, (e: { args: unknown[] }) => l(e.args[0])); } };
-    void plugin.start?.();
-    return new NodeMobileBackend(ch);
-  }
-  return new MockBackend({ nodeVersion: 'aperçu', sqliteFts: true, embeddings: false });
+/**
+ * Dans l'app Android : le moteur réel (Node embarqué). Aucun repli sur le moteur factice : si le moteur ne démarre pas, l'erreur est affichée.
+ * Dans un navigateur (aperçu) : le moteur factice.
+ */
+async function pickBackend(): Promise<MARBackend> {
+  // Pas d'import de paquet ici : l'interface est servie en modules ES sans bundler (CSP script-src 'self').
+  // Capacitor expose ses plugins sur window.Capacitor.Plugins, à partir du fichier généré par cap sync.
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean; Plugins?: Record<string, unknown> } }).Capacitor;
+  if (!cap?.isNativePlatform?.()) return new MockBackend({ nodeVersion: 'aperçu', sqliteFts: true, embeddings: false });
+  const plugin = cap.Plugins?.Nodejs as NodejsPluginLike | undefined;
+  if (!plugin) throw new Error("plugin Nodejs absent de l'APK (vérifiez capacitor.config.json et cap sync)");
+  const backend = new NodeMobileBackend(nodejsChannel(plugin));
+  await startNodejs(plugin);
+  return backend;
 }
 
 export async function mount(root: HTMLElement): Promise<void> {
-  const backend = pickBackend();
+  let backend: MARBackend;
+  try {
+    backend = await pickBackend();
+  } catch (e) {
+    root.replaceChildren(h('h1', {}, 'MAR'), h('p', { class: 'err' }, `Le moteur embarqué n'a pas démarré : ${e instanceof Error ? e.message : String(e)}`));
+    return;
+  }
   const ctl = new Controller(backend, localStorage);
   const caps: RuntimeCapabilities | null = await backend.capabilities().catch(() => null);
   const s = () => ctl.settings;

@@ -1,8 +1,9 @@
 /**
- * Pont avec le Node embarqué (plugin `capacitor-nodejs`, qui s'appuie sur nodejs-mobile).
+ * Pont avec le Node embarqué (plugin `@capawesome/capacitor-nodejs`, Node.js 24.5 : `node:sqlite` y est natif).
  *
- * NON VALIDÉ sur un appareil : l'API du plugin (start / send / addListener) est utilisée telle que documentée par son auteur et peut
- * différer selon la version installée. Le protocole du canal, lui, est testé (tests/android-app.test.ts) contre le vrai gestionnaire.
+ * NON VALIDÉ sur un appareil. La documentation du plugin décrit l'événement JavaScript « message » (eventName, args : tableau),
+ * mais pas la correspondance des arguments côté Node : `payloadOf` accepte donc les deux formes possibles (valeur seule ou tableau à un élément).
+ * Le protocole du canal, lui, est testé (tests/android-app.test.ts) contre le vrai gestionnaire, via un canal en mémoire.
  * Protocole : requête { id, method, params } sur l'événement « mar:req » ; réponse { id, ok, result | error } sur « mar:res ».
  * Les octets (.mar) circulent en base64 (le canal ne porte que du JSON).
  */
@@ -46,4 +47,57 @@ export class NodeMobileBackend implements MARBackend {
   async exportMar() { return fromBase64((await this.call<{ base64: string }>('exportMar')).base64); }
   verifyMar(bytes: Uint8Array) { return this.call<VerifyResult>('verifyMar', { base64: toBase64(bytes) }); }
   importMar(bytes: Uint8Array) { return this.call<{ imported: number; messagesAdded: number }>('importMar', { base64: toBase64(bytes) }); }
+}
+
+/**
+ * Forme de la valeur reçue : seule, ou dans un tableau à un élément (selon la version du plugin). Même règle côté Node (main.mjs).
+ */
+export function payloadOf(args: unknown): unknown {
+  let v: unknown = Array.isArray(args) && args.length === 1 ? args[0] : args;
+  while (Array.isArray(v) && v.length === 1) v = v[0];
+  return v;
+}
+
+/** Sous-ensemble du plugin `Nodejs` utilisé ici. Typage structurel : ce fichier n'importe pas le plugin, donc il reste testable sans Android. */
+export interface NodejsPluginLike {
+  start(): Promise<unknown>;
+  isReady(): Promise<{ ready: boolean }>;
+  send(options: { eventName: string; args: unknown[] }): Promise<unknown>;
+  addListener(eventName: 'message' | 'ready', listener: (event: unknown) => void): Promise<unknown>;
+}
+
+/**
+ * Relie NodeChannel au plugin Capawesome. Le plugin livre tous les messages sur l'événement « message » : on les répartit par eventName.
+ * Le listener « message » doit être enregistré avant `start()` (c'est l'ordre utilisé dans ui/main.ts).
+ */
+export function nodejsChannel(plugin: NodejsPluginLike): NodeChannel {
+  const listeners = new Map<string, Array<(payload: unknown) => void>>();
+  void plugin.addListener('message', (event: unknown) => {
+    const e = event as { eventName?: string; args?: unknown };
+    for (const l of listeners.get(e.eventName ?? '') ?? []) l(payloadOf(e.args));
+  });
+  return {
+    send: async (eventName, payload) => { await plugin.send({ eventName, args: [payload] }); },
+    on: (eventName, listener) => { listeners.set(eventName, [...(listeners.get(eventName) ?? []), listener]); },
+  };
+}
+
+/**
+ * Démarre le Node embarqué et attend qu'il soit prêt : le plugin n'accepte aucun envoi avant (« send » n'est disponible qu'une fois prêt).
+ * Le listener « ready » est posé avant start(). Un redémarrage après recréation de l'activité renvoie NODE_ALREADY_RUNNING : ce n'est pas une erreur.
+ */
+export async function startNodejs(plugin: NodejsPluginLike, timeoutMs = 60_000): Promise<void> {
+  let markReady!: () => void;
+  const ready = new Promise<void>((resolve) => { markReady = () => resolve(); });
+  await plugin.addListener('ready', () => markReady());
+  try {
+    await plugin.start();
+  } catch (e) {
+    const code = (e as { code?: string }).code ?? String(e);
+    if (!code.includes('NODE_ALREADY_RUNNING')) throw e;
+  }
+  if ((await plugin.isReady()).ready) return;
+  let timer!: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`le moteur MAR ne répond pas après ${timeoutMs / 1000} s`)), timeoutMs); });
+  try { await Promise.race([ready, timeout]); } finally { clearTimeout(timer); }
 }

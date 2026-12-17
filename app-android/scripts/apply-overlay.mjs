@@ -1,18 +1,16 @@
 // Applique android-overlay/ au projet Android généré par `npx cap add android` :
-//  - ajoute les permissions et le service d'avant-plan à AndroidManifest.xml ;
-//  - copie le moteur Node (nodejs-project/) dans android/app/src/main/assets/nodejs/.
+//  - ajoute les permissions et le service d'avant-plan à AndroidManifest.xml.
+// Le moteur Node n'est PAS copié ici : prepare-node.mjs l'écrit dans www/nodejs/, et cap sync le transporte avec le web (webDir = www).
 // Idempotent : relancer le script ne duplique rien.
-// Prérequis : android/ existe (npx cap add android) et nodejs-project/mar-protocol existe (npm run prepare:node).
+// Prérequis : android/ existe (npx cap add android).
 // Non couvert : le fichier res/xml/network_security_config.xml décrit dans android-overlay/ (à faire à la main si besoin).
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifestPath = path.join(app, 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
 const additionsPath = path.join(app, 'android-overlay', 'AndroidManifest.additions.xml');
-const nodeSrc = path.join(app, 'nodejs-project');
-const nodeDest = path.join(app, 'android', 'app', 'src', 'main', 'assets', 'nodejs');
 
 // Valeur de l'attribut android:name, utilisée pour reconnaître une entrée déjà présente.
 function nameOf(line) {
@@ -64,21 +62,10 @@ function main() {
   if (!existsSync(manifestPath)) {
     throw new Error(`Projet Android absent (${path.relative(app, manifestPath)} introuvable) : lancez « npx cap add android ».`);
   }
-  if (!existsSync(path.join(nodeSrc, 'mar-protocol'))) {
-    throw new Error('SDK non copié (nodejs-project/mar-protocol absent) : lancez « npm run prepare:node ».');
-  }
-
   const before = readFileSync(manifestPath, 'utf8');
   const { text, added } = mergeManifest(before, readFileSync(additionsPath, 'utf8'));
   if (text !== before) writeFileSync(manifestPath, text);
-
-  // Copie complète à chaque fois : le moteur Node ne doit jamais garder une version périmée.
-  rmSync(nodeDest, { recursive: true, force: true });
-  mkdirSync(path.dirname(nodeDest), { recursive: true });
-  cpSync(nodeSrc, nodeDest, { recursive: true });
-
   console.log(added.length ? `Ajouté au manifeste : ${added.join(', ')}` : 'Manifeste déjà à jour.');
-  console.log(`Moteur Node copié dans ${path.relative(app, nodeDest)}`);
 }
 
 if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {

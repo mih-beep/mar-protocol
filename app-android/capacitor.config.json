@@ -3,5 +3,5 @@
   "appName": "MAR",
   "webDir": "www",
   "server": { "androidScheme": "https" },
-  "plugins": { "CapacitorNodeJS": { "nodeDir": "nodejs", "startMode": "manual" } }
+  "plugins": { "Nodejs": { "nodeDir": "nodejs", "startMode": "manual" } }
 }
