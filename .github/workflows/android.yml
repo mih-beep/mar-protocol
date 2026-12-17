@@ -1,0 +1,99 @@
+name: Android APK
+
+# Compile l'APK de débogage quand un tag android-v* est poussé, puis le joint à la release de ce tag.
+# Version de test : l'APK n'est pas signé pour une diffusion. Ce workflow n'a pas été exécuté ;
+# seule la syntaxe YAML a été vérifiée (PyYAML), voir le rapport de livraison.
+
+on:
+  push:
+    tags:
+      - 'android-v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      # Le SDK se compile à la racine du dépôt ; prepare:node le copie ensuite dans le paquet Android.
+      - name: Compiler le SDK
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            echo "::warning::package-lock.json absent : npm install utilisé (non reproductible)."
+            npm install
+          fi
+          npm run build
+
+      - name: Installer les dépendances de l'application Android
+        working-directory: app-android
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            echo "::warning::app-android/package-lock.json absent : npm install utilisé (non reproductible)."
+            npm install
+          fi
+
+      # android/ n'est pas versionné : il est généré ici lorsqu'il manque.
+      - name: Générer la plateforme Android si elle manque
+        working-directory: app-android
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+
+      # build:android enchaîne prepare:node, build:web, apply:overlay, cap sync puis ./gradlew assembleDebug.
+      - name: Compiler l'APK de débogage
+        working-directory: app-android
+        run: |
+          chmod +x android/gradlew
+          npm run build:android
+
+      - name: Déposer l'APK en artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app-android/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  # Job séparé : seul lui a le droit d'écrire sur les releases, et il ne lance aucun npm.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-debug-apk
+          path: apk
+
+      - name: Joindre l'APK à la release du tag
+        uses: softprops/action-gh-release@v2
+        with:
+          files: apk/app-debug.apk
+          fail_on_unmatched_files: true
+          prerelease: true
+          name: "MAR Android ${{ github.ref_name }} (test)"
+          body: |
+            APK de débogage de test, non signé pour une diffusion.
+            Mode d'emploi : app-android/README-android.md.

@@ -35,18 +35,17 @@ npx tsc -p tsconfig.json --noEmit     # vérification des types
 npx cap add android                    # génère android/ (non versionné)
 ```
 
-Appliquer ensuite le contenu de `android-overlay/` (voir son `README.md`) :
-
-1. fusionner `AndroidManifest.additions.xml` dans `android/app/src/main/AndroidManifest.xml` (permissions réseau, service d'avant-plan) ;
-2. vérifier dans la documentation de `capacitor-nodejs` le dossier lu par le plugin (`nodeDir` vaut `nodejs` dans `capacitor.config.json`).
-
 Puis :
 
 ```bash
 npm run build:android
 ```
 
-Ce script : copie le SDK compilé dans `nodejs-project/mar-protocol` (`prepare:node`), compile l'interface et copie `www/` (`build:web`), lance `cap sync`, puis `./gradlew assembleDebug`. L'APK se trouve dans `android/app/build/outputs/apk/debug/app-debug.apk`.
+Ce script : copie le SDK compilé dans `nodejs-project/mar-protocol` (`prepare:node`), compile l'interface et copie `www/` (`build:web`), applique `android-overlay/` (`apply:overlay`), lance `cap sync`, puis `./gradlew assembleDebug`. L'APK se trouve dans `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+`apply:overlay` fusionne `AndroidManifest.additions.xml` dans `android/app/src/main/AndroidManifest.xml` (permissions réseau, service d'avant-plan ; relancer le script ne duplique rien) et copie le moteur Node dans `android/app/src/main/assets/nodejs/`. Deux points restent manuels : le fichier `res/xml/network_security_config.xml` décrit dans l'overlay, et la vérification, dans la documentation de `capacitor-nodejs`, du dossier lu par le plugin (`nodeDir` vaut `nodejs` dans `capacitor.config.json`).
+
+Le même enchaînement tourne dans `.github/workflows/android.yml` lorsqu'un tag `android-v*` est poussé (voir « Télécharger l'APK » dans le README principal).
 
 Installation directe : `adb install -r android/app/build/outputs/apk/debug/app-debug.apk`.
 

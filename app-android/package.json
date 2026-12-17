@@ -9,7 +9,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build:web": "tsc -p tsconfig.json && node scripts/copy-web.mjs",
     "prepare:node": "node scripts/prepare-node.mjs",
-    "build:android": "npm run prepare:node && npm run build:web && npx cap sync android && cd android && ./gradlew assembleDebug"
+    "apply:overlay": "node scripts/apply-overlay.mjs",
+    "build:android": "npm run prepare:node && npm run build:web && npm run apply:overlay && npx cap sync android && cd android && ./gradlew assembleDebug"
   },
   "dependencies": {
     "@capacitor/android": "^6.0.0",
