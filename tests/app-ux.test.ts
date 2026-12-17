@@ -158,3 +158,70 @@ test('validation des réglages : champs inconnus et valeurs hors liste refusés 
   assert.throws(() => parseSettingsPatch({ mode: 'pro' }), (e: unknown) => e instanceof SettingsError && /Mode inconnu/.test((e as Error).message));
   assert.throws(() => parseSettingsPatch({ foo: 1 }), (e: unknown) => e instanceof SettingsError && /Réglage inconnu : foo/.test((e as Error).message));
 });
+
+// --- F.3 : statistiques « En chiffres » (routes) -------------------------------------------------------------------
+
+function fakeEngine(withCounts: boolean) {
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = []; req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const msgs = (JSON.parse(Buffer.concat(chunks).toString() || '{}').messages ?? []) as unknown[];
+      const counts = withCounts ? { prompt_eval_count: msgs.length * 50, eval_count: 7 } : {};
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ message: { role: 'assistant', content: 'réponse' }, ...counts }));
+    });
+  });
+  return server;
+}
+const chat = (url: string, session: string, message: string) => fetch(`${url}/api/chat`, { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ session, model: 'm', message }) });
+
+test('stats : tour enregistré après un vrai échange, vue débutant sans jargon, retour 👍 compté, 0600', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-ux-'));
+  const eng = fakeEngine(true); const ollama = await listen(eng);
+  const b = await boot(dir, { ollamaUrl: ollama });
+  try {
+    await chat(b.url, 'st1', 'Bonjour, mon projet est une passerelle locale.');
+    await chat(b.url, 'st1', 'Et la suite de notre discussion ?');
+    const st = await (await fetch(`${b.url}/api/stats?range=all`)).text();
+    const v = JSON.parse(st) as { turns: number; savedWords: number; approximate: boolean; incomplete: number; comparison: { withoutMemoryWords: number } };
+    assert.equal(v.turns, 2); assert.equal(v.approximate, true); assert.equal(v.incomplete, 0);
+    assert.equal(typeof v.savedWords, 'number');
+    assert.deepEqual(findJargon(st), [], `réponse débutant : ${st}`);
+    const tours = await (await fetch(`${b.url}/api/stats/tours?range=all`)).json() as { tours: { id: string; savedWords: number | null; complete: boolean }[] };
+    assert.equal(tours.tours.length, 2);
+    assert.deepEqual(findJargon(JSON.stringify(tours)), [], 'liste des tours sans jargon en débutant');
+    const id = tours.tours[0].id;
+    assert.equal((await fetch(`${b.url}/api/stats/tour/${id}`)).status, 200);
+    assert.equal((await fetch(`${b.url}/api/stats/tour/${'0'.repeat(64)}`)).status, 404);
+
+    assert.equal((await fetch(`${b.url}/api/stats/feedback`, { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ tourId: id, vote: 'up' }) })).status, 200);
+    assert.equal((await fetch(`${b.url}/api/stats/feedback`, { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ tourId: id, vote: 'peut-être' }) })).status, 400);
+    assert.equal((await fetch(`${b.url}/api/stats/feedback`, { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ tourId: '0'.repeat(64), vote: 'up' }) })).status, 404);
+    const after = await (await fetch(`${b.url}/api/stats?range=all`)).json() as { feedback: { up: number; positiveRatio: number } };
+    assert.deepEqual([after.feedback.up, after.feedback.positiveRatio], [1, 1]);
+
+    assert.equal((await fetch(`${b.url}/api/stats?range=jamais`)).status, 400);
+    if (process.platform !== 'win32') {
+      const f = fsSync.readdirSync(path.join(dir, 'stats')).find((n) => n.endsWith('.jsonl'))!;
+      assert.equal(fsSync.statSync(path.join(dir, 'stats', f)).mode & 0o777, 0o600);
+    }
+    const expert = await (await put(b.url, { mode: 'expert' })).json() as { mode: string };
+    assert.equal(expert.mode, 'expert');
+    const vExpert = await (await fetch(`${b.url}/api/stats?range=all`)).json() as { raw?: { baselineMethod: string } };
+    assert.equal(vExpert.raw?.baselineMethod, 'chars4', 'la méthode d\'estimation est visible en expert');
+  } finally { b.close(); eng.close(); await removeTree(dir); }
+});
+
+test('stats : moteur sans compteurs => tour incomplet, économie non mesurée, jamais inventée', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-ux-'));
+  const eng = fakeEngine(false); const ollama = await listen(eng);
+  const b = await boot(dir, { ollamaUrl: ollama });
+  try {
+    await chat(b.url, 'st2', 'une question sans compteurs');
+    const tours = await (await fetch(`${b.url}/api/stats/tours?range=all`)).json() as { tours: { complete: boolean; savedWords: number | null }[] };
+    assert.equal(tours.tours[0].complete, false);
+    assert.equal(tours.tours[0].savedWords, null);
+    const v = await (await fetch(`${b.url}/api/stats?range=all`)).json() as { incomplete: number; savedWords: number };
+    assert.deepEqual([v.incomplete, v.savedWords], [1, 0]);
+  } finally { b.close(); eng.close(); await removeTree(dir); }
+});

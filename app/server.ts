@@ -21,6 +21,7 @@ import { ModelLibrary, ModelError } from './models.js';
 import { SESSION_RE, assertNewSession, SessionNameError, byCodepoint } from '../src/portable.js';
 import { SettingsError, defaultSettings, parseSettingsPatch, readSettings, writeSettings, type AppSettings } from './settings.js';
 import { ragOptions, resolveRag, ragUnavailableReason, type RagEnvironment } from './rag-catalog.js';
+import { MARStatsLog, aggregate, tourFromTurn, STATS_RANGES, WORDS_PER_TOKEN, type StatsRange, type MARStatsTourView } from '../src/stats.js';
 
 export interface AppOptions {
   dataDir: string;
@@ -94,6 +95,28 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
     ...(classiqueError !== undefined ? { ragError: humanError(classiqueError, { dir: opts.dataDir }).message } : {}),
     options: ragOptions(ragEnv(), settings.mode),
   });
+
+  // --- Statistiques « En chiffres » (F.3) : une ligne par tour dans stats/, jamais dans la mémoire scellée ------------
+  const statsLog = new MARStatsLog(path.join(opts.dataDir, 'stats'));
+  const parseRange = (v: string | null): StatsRange | undefined => ((STATS_RANGES as readonly string[]).includes(v ?? '') ? (v as StatsRange) : undefined);
+  const beginner = () => settings.mode !== 'expert';
+  const tourView = (t: MARStatsTourView) => {
+    const base = {
+      id: t.id, time: t.ts, savedWords: t.saved === null ? null : Math.round(t.saved * WORDS_PER_TOKEN),
+      complete: !t.incomplete, verifications: t.verifications, feedback: t.feedback ?? null,
+    };
+    return beginner() ? base : { ...t, ...base };
+  };
+  const statsView = (range: StatsRange, tours: MARStatsTourView[], skipped: number) => {
+    const agg = aggregate(tours);
+    const base = {
+      range, turns: agg.turns, savedWords: agg.savedWords, approximate: true, verifications: agg.verifications,
+      comparison: { withoutMemoryWords: Math.round(agg.comparedWithout * WORDS_PER_TOKEN), withMemoryWords: Math.round(agg.comparedWith * WORDS_PER_TOKEN), savedRatio: agg.savedRatio },
+      feedback: { up: agg.feedback.up, down: agg.feedback.down, positiveRatio: agg.feedback.positiveRatio },
+      incomplete: agg.incomplete,
+    };
+    return beginner() ? base : { ...base, raw: { ...agg, skippedLines: skipped, baselineMethod: agg.baselineEstimated ? 'chars4' : null } };
+  };
   const html = await fsp.readFile(path.join(HERE, 'public', 'index.html'));
   const appJs = await fsp.readFile(path.join(HERE, 'public', 'app.js'));
 
@@ -179,6 +202,34 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         let ollama = false;
         try { ollama = (await doFetch(`${opts.ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(3000) })).ok; } catch { /* injoignable */ }
         return send(res, 200, { ollama, ollamaUrl: opts.ollamaUrl, regulated: Boolean(opts.hmacKey), windowSize: opts.windowSize, windowMin: MAR_MIN_WINDOW, windowMax: MAR_MAX_WINDOW, rag: resolved().engine !== 'none', ragEngine: resolved().engine });
+      }
+
+      if (method === 'GET' && url.pathname === '/api/stats') {
+        const range = parseRange(url.searchParams.get('range') ?? 'today');
+        if (!range) return send(res, 400, { error: 'période inconnue : today, week, month ou all' });
+        const { tours, skipped } = statsLog.views(range);
+        return send(res, 200, statsView(range, tours, skipped));
+      }
+      if (method === 'GET' && url.pathname === '/api/stats/tours') {
+        const range = parseRange(url.searchParams.get('range') ?? 'week');
+        if (!range) return send(res, 400, { error: 'période inconnue : today, week, month ou all' });
+        const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') ?? 50) || 50));
+        const { tours } = statsLog.views(range);
+        return send(res, 200, { tours: tours.slice(-limit).reverse().map(tourView) });
+      }
+      const stour = /^\/api\/stats\/tour\/([0-9a-f]{64})$/.exec(url.pathname);
+      if (method === 'GET' && stour) {
+        const t = statsLog.tour(stour[1]);
+        if (!t) return send(res, 404, { error: 'tour introuvable' });
+        return send(res, 200, tourView(t));
+      }
+      if (method === 'POST' && url.pathname === '/api/stats/feedback') {
+        const b = await readJson(req);
+        const tourId = typeof b.tourId === 'string' ? b.tourId : '';
+        if (!/^[0-9a-f]{64}$/.test(tourId) || (b.vote !== 'up' && b.vote !== 'down')) return send(res, 400, { error: 'retour invalide : un pouce haut ou bas sur un tour' });
+        if (!statsLog.hasTour(tourId)) return send(res, 404, { error: 'tour introuvable' });
+        statsLog.append({ kind: 'feedback', tourId, vote: b.vote, ts: new Date().toISOString() });
+        return send(res, 200, { ok: true });
       }
 
       if (method === 'GET' && url.pathname === '/api/settings') {
@@ -393,8 +444,13 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
                 input: { system: e.sent[0]?.role === 'system' ? marRedactBinary(e.sent[0].content) : null, context: ctx, tail: { role: 'user', content: e.userText }, windowSize: e.windowSize, ...(e.rag ? { rag: e.rag } : {}) },
                 output: { text: e.reply, toolCalls: [] } });
             } });
+          const t0 = Date.now();
           const turn = await mar.chat(session, message);
           titleOf(session);
+          try { // une statistique ne bloque jamais une réponse
+            const historyChars = store.fullHistory(session).reduce((n, m) => n + decodeMessage(m).content.length, 0);
+            statsLog.append(tourFromTurn({ id: turn.checkpoint.hash, ts: new Date(), prefill: turn.promptTokens, decode: turn.completionTokens, historyChars, totalMs: Date.now() - t0, rag: turn.rag }));
+          } catch { /* journal de statistiques indisponible : la réponse part quand même */ }
           let saved = true;
           try { await persist(); } catch { saved = false; }
           return send(res, 200, {
