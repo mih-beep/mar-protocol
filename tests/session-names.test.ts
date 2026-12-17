@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { removeTree, SESSION_RE, NEW_SESSION_RE, SessionNameError, assertNewSession, sessionCaseCollisions } from '../src/portable.js';
 import { marCli, MARAgent, MARDiskStore, MARContentStore, marSyncTab, marExportFile, marImportFile, MARFileError, type MARCliIO, type MARStore } from '../src/index.js';
+import { MARStorage } from '../src/mar-storage.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mar-names-'));
 
@@ -110,5 +111,75 @@ test('mar doctor : signale les collisions, ne renomme rien, code 1 ; sans collis
     const aide = await cli(['doctor', '--help'], cwd);
     assert.equal(aide.code, 0);
     assert.match(aide.out, /mar doctor/);
+  } finally { removeTree(cwd); }
+});
+
+test('mar doctor --app : lit sessions.json comme le serveur, signale la casse, ne modifie rien', async () => {
+  const cwd = tmp();
+  try {
+    const app = path.join(cwd, 'app');
+    fs.mkdirSync(app);
+    const content = new MARContentStore();
+    seal(content, 'alice'); seal(content, 'Alice');
+    await new MARStorage(path.join(app, 'sessions.json'), { backup: true }).save(content.exportState());
+    const avant = fs.readFileSync(path.join(app, 'sessions.json'), 'utf8');
+    const fichiers = fs.readdirSync(app).sort();
+
+    const r = await cli(['doctor', '--app', app], cwd);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /store de l'application : sessions qui ne diffèrent que par la casse/);
+    assert.match(r.out, /« Alice »/);
+    assert.match(r.out, /« alice »/);
+    assert.equal(fs.readFileSync(path.join(app, 'sessions.json'), 'utf8'), avant, 'sessions.json inchangé');
+    assert.deepEqual(fs.readdirSync(app).sort(), fichiers, 'aucun fichier créé ni renommé');
+  } finally { removeTree(cwd); }
+});
+
+test('mar doctor --app : store propre code 0 ; absent explicite non créé ; illisible code 1 sans réparation', async () => {
+  const cwd = tmp();
+  try {
+    const propre = path.join(cwd, 'propre');
+    fs.mkdirSync(propre);
+    const content = new MARContentStore();
+    seal(content, 'alice');
+    await new MARStorage(path.join(propre, 'sessions.json'), { backup: true }).save(content.exportState());
+    const ok = await cli(['doctor', '--app', propre], cwd);
+    assert.equal(ok.code, 0);
+    assert.match(ok.out, /store de l'application : 1 session, aucune collision/);
+
+    const absent = path.join(cwd, 'absent');
+    const none = await cli(['doctor', '--app', absent], cwd);
+    assert.equal(none.code, 0);
+    assert.match(none.out, /Aucun store d'application/);
+    assert.equal(fs.existsSync(absent), false, 'rien créé');
+
+    const casse = path.join(cwd, 'casse');
+    fs.mkdirSync(casse);
+    fs.writeFileSync(path.join(casse, 'sessions.json'), '{ pas du json');
+    const bad = await cli(['doctor', '--app', casse], cwd);
+    assert.equal(bad.code, 1);
+    assert.match(bad.out, /illisible/);
+    assert.equal(fs.readFileSync(path.join(casse, 'sessions.json'), 'utf8'), '{ pas du json', 'fichier non réparé');
+    assert.equal(fs.existsSync(path.join(casse, 'sessions.json.bak')), false, 'pas de .bak créé');
+  } finally { removeTree(cwd); }
+});
+
+test('mar doctor --app : principal illisible, relu depuis .bak, signalé (code 1)', async () => {
+  const cwd = tmp();
+  try {
+    const app = path.join(cwd, 'app');
+    fs.mkdirSync(app);
+    const content = new MARContentStore();
+    seal(content, 'alice');
+    const storage = new MARStorage(path.join(app, 'sessions.json'), { backup: true });
+    await storage.save(content.exportState());
+    seal(content, 'bob');
+    await storage.save(content.exportState()); // le second enregistrement écrit le .bak
+    assert.equal(fs.existsSync(path.join(app, 'sessions.json.bak')), true, 'un .bak est écrit');
+    fs.writeFileSync(path.join(app, 'sessions.json'), '{ abîmé');
+    const r = await cli(['doctor', '--app', app], cwd);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /sessions\.json\.bak/);
+    assert.equal(fs.readFileSync(path.join(app, 'sessions.json'), 'utf8'), '{ abîmé', 'rien réécrit');
   } finally { removeTree(cwd); }
 });

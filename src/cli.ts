@@ -27,6 +27,8 @@ import { MARMediaStore } from './media.js';
 import { marExportFile, marImportFile, marVerifyFile, marScanStore, marWriteFile, MARFileError, type MARConflictChoice } from './mar-file.js';
 import { marVerifyArchive } from './archive.js';
 import { sessionCaseCollisions } from './portable.js';
+import { MARContentStore } from './content-store.js';
+import { MARStorage } from './mar-storage.js';
 import { marGenerateSigningKeys, marKeyFingerprint } from './signature.js';
 import { marCreateAnchor, marParseAnchor, type MARAnchorFile } from './anchor-file.js';
 import { marBuildAudit, marReadTurnDir, marVerifyAudit, marWriteAudit } from './audit.js';
@@ -94,7 +96,8 @@ Exemples
 
 const HELPS: Record<string, string> = {
   doctor: `mar doctor [options]
-  Lecture seule. Signale les sessions dont les noms ne diffèrent que par la casse (Alice et alice).
+  Lecture seule. Lit le store local (--dir, défaut .mar) et le store de l'application (--app, défaut MAR_APP_DATA
+  ou ./data/app, fichier sessions.json). Signale les sessions dont les noms ne diffèrent que par la casse (Alice et alice).
   Les sessions existantes restent lisibles et ne sont jamais renommées ; une nouvelle session
   portant un nom déjà pris en casse différente est refusée à la création.
   --dir <dossier>        Défaut : ./.mar
@@ -567,13 +570,45 @@ async function kvInfo(args: string[], io: MARCliIO): Promise<number> {
 // --- doctor ----------------------------------------------------------------------------------------------------------
 /** Diagnostic en lecture seule : collisions de casse entre sessions. Ne renomme et n'écrit rien. */
 async function doctor(args: string[], io: MARCliIO): Promise<number> {
-  const { values } = parse(args, { dir: { type: 'string' } });
+  const { values } = parse(args, { dir: { type: 'string' }, app: { type: 'string' } });
   const dir = path.resolve(io.cwd, values.dir ?? '.mar');
-  if (!fs.existsSync(dir)) { io.out(`Aucun store à ${dir} : rien à vérifier.\n`); return 0; }
-  const names = (openStore(values.dir, io) as MARStore).tabs();
+  let code = 0;
+  if (!fs.existsSync(dir)) io.out(`Aucun store local à ${dir} : rien à vérifier.\n`);
+  else code = Math.max(code, reportCollisions('store local', (openStore(values.dir, io) as MARStore).tabs(), io));
+
+  // Store de l'application : même lecture que le serveur (MARStorage puis importState), sans jamais rien écrire.
+  const explicit = values.app !== undefined || io.env.MAR_APP_DATA !== undefined;
+  const appDir = path.resolve(io.cwd, values.app ?? io.env.MAR_APP_DATA ?? 'data/app');
+  const appFile = path.join(appDir, 'sessions.json');
+  if (fs.existsSync(appFile)) code = Math.max(code, await doctorApp(appFile, io));
+  else if (explicit) io.out(`Aucun store d'application à ${appFile} : rien à vérifier.\n`);
+  return code;
+}
+
+async function doctorApp(file: string, io: MARCliIO): Promise<number> {
+  const storage = new MARStorage(file, { backup: true });
+  const store = new MARContentStore();
+  try {
+    const snap = await storage.load();
+    if (snap) store.importState(snap);
+  } catch (err) {
+    io.out(`✗ store de l'application illisible (${file}) : ${(err as Error).message}\n`);
+    io.out('Aucune donnée n\'a été modifiée. Le serveur refuse de démarrer tant que ce fichier n\'est pas réparé ou remplacé.\n');
+    return 1;
+  }
+  let code = 0;
+  if (storage.recoveredFromBackup) {
+    io.out(`⚠ store de l'application : sessions.json est illisible, l'état a été relu depuis sessions.json.bak (${file}).\n`);
+    code = 1;
+  }
+  return Math.max(code, reportCollisions('store de l\'application', store.tabs(), io));
+}
+
+/** Rapport de casse partagé par les deux stores. Ne modifie rien. */
+function reportCollisions(label: string, names: string[], io: MARCliIO): number {
   const groups = sessionCaseCollisions(names);
-  if (groups.length === 0) { io.out(`✓ ${plural(names.length, 'session')} : aucune collision de casse.\n`); return 0; }
-  for (const g of groups) io.out(`⚠ sessions qui ne diffèrent que par la casse : ${g.map((n) => `« ${n} »`).join(', ')}\n`);
+  if (groups.length === 0) { io.out(`✓ ${label} : ${plural(names.length, 'session')}, aucune collision de casse.\n`); return 0; }
+  for (const g of groups) io.out(`⚠ ${label} : sessions qui ne diffèrent que par la casse : ${g.map((n) => `« ${n} »`).join(', ')}\n`);
   io.out('Aucune session n\'a été modifiée. Les sessions anciennes restent lisibles ; une nouvelle session de même nom en autre casse est refusée.\n');
   return 1;
 }
