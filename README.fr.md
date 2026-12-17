@@ -137,7 +137,7 @@ Le dossier contient `index.md` (vue d'ensemble, verdict), `session-<id>.md` (tou
 
 * **MAR 3.x ne relit pas les fichiers `.mar` écrits par la 4.0.** Ils portent `integrityVersion: 4`, que la 3.x ne reconnaît pas : elle les signale comme altérés. Mettez à jour tous les lecteurs vers la 4.0 avant de leur envoyer un fichier 4.0. Les fichiers écrits par les versions 2.x et 3.x restent lisibles par la 4.0, sans migration.
 * **« `.mar` vérifié » signifie : en-tête et enveloppe intègres à l'import.** Le blob complet du cache KV n'est décodé qu'au moment où il est réinjecté dans un moteur (voir `docs/KVCACHE.md`). Rien n'est décodé en entier à l'import.
-* **Noms de session** : les nouvelles sessions s'écrivent en minuscules. Les sessions existantes restent lisibles et ne sont jamais renommées. Un nouveau nom qui ne diffère d'un nom existant que par la casse est refusé. `mar doctor` liste ces collisions.
+* **Noms de session** : les nouvelles sessions s'écrivent en minuscules. Un client API ou proxy qui crée une session contenant une majuscule reçoit désormais un 400 (`invalid_session`) : c'est une rupture pour ces clients. Les sessions existantes restent lisibles et ne sont jamais renommées. Un nouveau nom qui ne diffère d'un nom existant que par la casse reçoit un 409 (`session_case_collision`). Importer un ancien `.mar` garde ses noms de session ; seule une collision de casse avec une session déjà présente est refusée, avant toute écriture. `mar doctor` liste ces collisions dans le store local et, avec `--app`, dans le store de l'application.
 
 ## Nouveautés de la 3.0 (fonctions optionnelles, lire les limites)
 

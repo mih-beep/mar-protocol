@@ -138,7 +138,7 @@ mar proxy --anthropic --no-openai              # Anthropic only
 
 * **MAR 3.x does not read `.mar` files written by 4.0.** They carry `integrityVersion: 4`, which 3.x does not recognise, so it reports them as altered. Upgrade every reader to 4.0 before sending it a 4.0 file. Files written by 2.x and 3.x are still read by 4.0, without migration.
 * **"`.mar` verified" means the header and the envelope are intact at import.** The full KV cache blob is decoded only when it is re-injected into an engine (see `docs/KVCACHE.md`). Nothing is decoded in full at import.
-* **Session names**: new sessions are written in lowercase. Existing sessions are read as they are and never renamed. A new name that differs from an existing one only by case is refused. `mar doctor` lists such collisions.
+* **Session names**: new sessions are written in lowercase. An API or proxy client that creates a session with an uppercase letter now gets a 400 (`invalid_session`): this is a breaking change for such clients. Existing sessions are read as they are and never renamed. A new name that differs from an existing one only by case gets a 409 (`session_case_collision`). Importing an old `.mar` keeps its session names; only a case collision with a session already present is refused, before anything is written. `mar doctor` lists such collisions in the local store and, with `--app`, in the web app's store.
 
 ## What's new in 3.0 (optional features, read the limits)
 

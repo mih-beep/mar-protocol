@@ -10,6 +10,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les ver
 - Limite de compatibilité : MAR 3.x ne relit pas les fichiers v4. Il les signale comme altérés, faute de reconnaître la nouvelle empreinte. Les fichiers v2 et v3 restent lisibles par toutes les versions.
 - Cache KV : enveloppe v3 portant une empreinte de la configuration d'exécution (longueur de contexte, RoPE, LoRA, format KV, options). Une enveloppe v2 reste lisible mais n'est plus réinjectée. Le cache KV est décodé en entier à l'injection, pas à l'import.
 - Sessions : les nouvelles sessions s'écrivent en minuscules. Les sessions existantes restent lisibles et ne sont pas renommées.
+- **Rupture (clients API et proxy)** : créer une session dont le nom contient une majuscule (`Alice`) est refusé. `POST /api/chat` et le proxy répondent 400 (`invalid_session`) ; une création en collision de casse avec une session existante répond 409 (`session_case_collision`). Un client qui créait des sessions en majuscules doit passer aux minuscules. Les sessions déjà existantes restent utilisables avec leur nom d'origine.
+- Import d'un `.mar` : une session au nom ancien en casse mixte est acceptée telle quelle. Seule une collision de casse avec une session déjà présente est refusée, avant toute écriture (import annulé, rien de modifié).
 
 ### Sécurité
 - Lecture v4 stricte : un champ inconnu (manifeste, session, média, cache KV) ou un type invalide est refusé avant tout calcul d'empreinte.
@@ -19,7 +21,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les ver
 - Sessions : `SESSION_RE` est définie une seule fois (`src/portable.ts`). Une nouvelle session en collision de casse avec une session existante est refusée à la création ; rien n'est renommé.
 
 ### Ajouté
-- `mar doctor [--dir]` : lecture seule. Signale les sessions dont les noms ne diffèrent que par la casse, avec code de sortie 1 si collision.
+- `mar doctor [--dir] [--app]` : lecture seule. Signale les sessions dont les noms ne diffèrent que par la casse, dans le store local et dans le store de l'application (`sessions.json`), avec code de sortie 1 si collision ou si `sessions.json` est illisible ou relu depuis `.bak`.
 
 ### Corrigé
 - Archive d'audit : entrées écrites dans un ordre fixé (tri par point de code), quel que soit l'ordre renvoyé par le système de fichiers.
