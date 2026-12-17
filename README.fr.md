@@ -163,6 +163,20 @@ Le dossier contient `index.md` (vue d'ensemble, verdict), `session-<id>.md` (tou
 
 `app-android/` est une application Capacitor avec un runtime Node embarqué. Sa logique est testée ; la compilation de l'APK et le comportement sur appareil ne sont pas vérifiés. Voir [app-android/README-android.md](app-android/README-android.md).
 
+#### Télécharger l'APK (version de test)
+
+Un tag `android-v*` (par exemple `android-v0.1`) lance `.github/workflows/android.yml`. Le workflow compile un APK de débogage et le joint à la release GitHub de ce tag, marquée « pré-version ». C'est une version de test, non signée pour une diffusion.
+
+Commande pour déclencher la compilation :
+
+```bash
+git tag -a android-v0.1 -m "APK de test" && git push origin android-v0.1
+```
+
+Clients compatibles : l'application fait tourner le proxy sur l'appareil lui-même (`http://127.0.0.1:8080/v1`, API compatible OpenAI). Tout client de cet appareil configuré avec une URL de base compatible OpenAI peut s'y connecter. L'interception des applications Claude, ChatGPT ou Gemini n'est pas dans cette version : elle est prévue au plus tôt pour la v3.2, avec un VPN Android et une autorité de certification.
+
+Non vérifié : le workflow n'a jamais été exécuté dans ce projet, et l'APK n'a pas été installé sur un appareil.
+
 ## Limites honnêtes
 
 * **Le store est sur disque** (`MARDiskStore` : `index.jsonl`, `checkpoints/`, `content/`, lecture à la demande, RAM bornée ; mesuré par `npm run bench:disk` : 100 000 messages, RAM du store d'environ 0,4 Mo après une lecture vérifiée de la fin, environ 3 Mo après lecture de tout l'historique). Il est **mono-écrivain** : un seul processus à la fois par dossier. La première vérification d'une très longue chaîne lit une fois chaque checkpoint (O(profondeur)) ; les tours suivants sont en O(1).

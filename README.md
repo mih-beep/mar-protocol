@@ -164,6 +164,18 @@ mar proxy --anthropic --no-openai              # Anthropic only
 
 `app-android/` is a Capacitor application with an embedded Node runtime. Its logic is tested; the APK build and device behaviour are not verified. See [app-android/README-android.md](app-android/README-android.md).
 
+#### Download the APK (test build)
+
+Pushing a tag named `android-v*` (for example `android-v0.1`) runs `.github/workflows/android.yml`. It builds a debug APK and attaches it to the GitHub release of that tag, marked as a pre-release. This is a test build, not signed for distribution.
+
+```bash
+git tag -a android-v0.1 -m "APK de test" && git push origin android-v0.1
+```
+
+Compatible clients: the app runs the proxy on the device itself (`http://127.0.0.1:8080/v1`, OpenAI-compatible API). Any client on that same device configured with an OpenAI-compatible base URL can connect to it. Interception of the Claude, ChatGPT or Gemini apps is not in this version. It is planned for v3.2 at the earliest, with an Android VPN and a certificate authority.
+
+Not verified: the workflow has never run in this project, and the APK has not been installed on a device.
+
 ## Honest limits
 
 * **The store is on disk** (`MARDiskStore`: `index.jsonl`, `checkpoints/`, `content/`, lazily read, bounded RAM; measured with `npm run bench:disk`: 100,000 messages, store RAM about 0.4 MB after a verified tail read, about 3 MB after reading the whole history). It is **single-writer**: one process at a time per directory. The first verification of a very long chain reads every checkpoint once (O(depth)); later turns are O(1).
