@@ -15,10 +15,12 @@ import * as http from 'node:http';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { MAROllama, MARContentStore, MARStorage, marExportArchive, marVerifyArchive, marExportFile, marImportFile, marVerifyFile, marScanStore, MARMediaStore, MAROpenAIProxy, MARFileError, MARTurnLog, marBuildAudit, marWriteAudit, marWriteFile, marVerifyAudit, marReadFile, marRedactBinary, marSuggestWindow, zipWrite, decodeMessage, assertWindowSize, checkWindowSize, MAR_DEFAULT_WINDOW, MAR_MIN_WINDOW, MAR_MAX_WINDOW, humanError, type MAR_RAG_Interface } from '../src/index.js';
+import { MAROllama, MARContentStore, MARStorage, marExportArchive, marVerifyArchive, marExportFile, marImportFile, marVerifyFile, marScanStore, MARMediaStore, MAROpenAIProxy, MARFileError, MARTurnLog, marBuildAudit, marWriteAudit, marWriteFile, marVerifyAudit, marReadFile, marRedactBinary, marSuggestWindow, zipWrite, decodeMessage, assertWindowSize, checkWindowSize, MAR_DEFAULT_WINDOW, MAR_MIN_WINDOW, MAR_MAX_WINDOW, humanError, MARLocalRag, type MAR_RAG_Interface } from '../src/index.js';
 import * as fs from 'node:fs';
 import { ModelLibrary, ModelError } from './models.js';
 import { SESSION_RE, assertNewSession, SessionNameError, byCodepoint } from '../src/portable.js';
+import { SettingsError, defaultSettings, parseSettingsPatch, readSettings, writeSettings, type AppSettings } from './settings.js';
+import { ragOptions, resolveRag, ragUnavailableReason, type RagEnvironment } from './rag-catalog.js';
 
 export interface AppOptions {
   dataDir: string;
@@ -44,6 +46,8 @@ export interface AppOptions {
 const CSP = "default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'";
 const MAX_JSON = 1_000_000;
 const MAX_MESSAGE_CHARS = 100_000;
+/** Derniers échanges envoyés quand un moteur de recherche est actif (sans lui, la fenêtre complète est utilisée). */
+const RAG_RECENT = 6;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 export async function createApp(opts: AppOptions): Promise<http.Server> {
@@ -54,6 +58,42 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
   const snap = await storage.load(); // lève si corrompu : on ne reprend jamais un état douteux
   if (snap) store.importState(snap);
   const library = new ModelLibrary(opts.dataDir, opts.maxModelBytes);
+
+  // --- Réglages (mode débutant/expert, moteur de recherche) et moteurs de recherche (F.0, F.1) ---------------------
+  // Le moteur Classique est un index SQLite dérivé de la mémoire scellée : il se reconstruit et ne modifie jamais le store.
+  const pluginName = opts.rag ? (opts.rag.constructor?.name && opts.rag.constructor.name !== 'Object' ? opts.rag.constructor.name : 'plugin MAR_RAG_Interface') : undefined;
+  let classique: MARLocalRag | undefined;
+  let classiqueError: unknown;
+  try {
+    await fsp.mkdir(path.join(opts.dataDir, 'rag'), { recursive: true });
+    classique = new MARLocalRag({ path: path.join(opts.dataDir, 'rag', 'index.sqlite') });
+  } catch (err) { classiqueError = err; }
+  const settingsFile = path.join(opts.dataDir, 'settings.json');
+  let settings: AppSettings = await readSettings(settingsFile, defaultSettings(Boolean(opts.rag)));
+  let settingsSave: Promise<unknown> = Promise.resolve();
+  const saveSettings = (s: AppSettings) => {
+    const run = settingsSave.then(() => writeSettings(settingsFile, s));
+    settingsSave = run.catch(() => undefined);
+    return run;
+  };
+  const ragEnv = (): RagEnvironment => ({ hasSqlite: classique !== undefined, pluginName });
+  /** Moteur effectif, relu à chaque question : un changement de réglage vaut sans redémarrage, proxy compris. */
+  const resolved = () => resolveRag(settings.rag, ragEnv());
+  const ragRouter: MAR_RAG_Interface = {
+    search: (query, maxTokens, context) => {
+      const r = resolved();
+      const engine = r.engine === 'classique' ? classique : r.engine === 'personnalise' ? opts.rag : undefined;
+      return engine ? engine.search(query, maxTokens, context) : Promise.resolve([]);
+    },
+  };
+  const settingsView = () => ({
+    mode: settings.mode,
+    rag: settings.rag,
+    engine: resolved().engine,
+    ragNote: resolved().note ?? null,
+    ...(classiqueError !== undefined ? { ragError: humanError(classiqueError, { dir: opts.dataDir }).message } : {}),
+    options: ragOptions(ragEnv(), settings.mode),
+  });
   const html = await fsp.readFile(path.join(HERE, 'public', 'index.html'));
   const appJs = await fsp.readFile(path.join(HERE, 'public', 'app.js'));
 
@@ -138,7 +178,24 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       if (method === 'GET' && url.pathname === '/api/status') {
         let ollama = false;
         try { ollama = (await doFetch(`${opts.ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(3000) })).ok; } catch { /* injoignable */ }
-        return send(res, 200, { ollama, ollamaUrl: opts.ollamaUrl, regulated: Boolean(opts.hmacKey), windowSize: opts.windowSize, windowMin: MAR_MIN_WINDOW, windowMax: MAR_MAX_WINDOW, rag: Boolean(opts.rag) });
+        return send(res, 200, { ollama, ollamaUrl: opts.ollamaUrl, regulated: Boolean(opts.hmacKey), windowSize: opts.windowSize, windowMin: MAR_MIN_WINDOW, windowMax: MAR_MAX_WINDOW, rag: resolved().engine !== 'none', ragEngine: resolved().engine });
+      }
+
+      if (method === 'GET' && url.pathname === '/api/settings') {
+        return send(res, 200, settingsView());
+      }
+      if (method === 'PUT' && url.pathname === '/api/settings') {
+        const body = await readJson(req);
+        let patch: Partial<AppSettings>;
+        try { patch = parseSettingsPatch(body); } catch (err) { if (err instanceof SettingsError) return send(res, 400, { error: err.message }); throw err; }
+        const next = { ...settings, ...patch };
+        if (patch.rag !== undefined) {
+          const option = ragOptions(ragEnv(), next.mode).find((o) => o.id === patch.rag);
+          if (option && !option.available) return send(res, 409, { error: ragUnavailableReason(patch.rag) });
+        }
+        try { await saveSettings(next); } catch (err) { const h = humanError(err, { dir: opts.dataDir }); return send(res, 500, { error: h.message, kind: h.kind }); }
+        settings = next;
+        return send(res, 200, settingsView());
       }
 
       if (method === 'GET' && url.pathname === '/api/models') {
@@ -258,7 +315,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         if (proxy) return send(res, 200, { active: true, url: proxyInfo!.url });
         const upstream = (opts.proxyUpstream ?? `${opts.ollamaUrl}/v1`).replace(/\/+$/, '');
         const p = new MAROpenAIProxy({
-          store, upstreamUrl: upstream, apiKey: opts.proxyApiKey, windowSize: opts.windowSize, rag: opts.rag, fetch: doFetch,
+          store, upstreamUrl: upstream, apiKey: opts.proxyApiKey, windowSize: opts.windowSize, rag: ragRouter, recentMessages: RAG_RECENT, fetch: doFetch,
           onEvent: (e) => { if (e.type === 'turn' && e.sealed) { titles.clear(); void persist(); } }
         });
         try { const l = await p.listen(opts.proxyPort ?? 8080); proxy = p; proxyInfo = { url: l.url, upstream }; }
@@ -329,7 +386,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         try {
           // Une instance par requête : elle repart de la tête du store, jamais d'un état d'agent périmé.
           const warnings: string[] = [];
-          const mar = new MAROllama({ model, baseUrl: opts.ollamaUrl, windowSize, rag: opts.rag, store, fetch: doFetch, onWarning: (w) => warnings.push(w),
+          const mar = new MAROllama({ model, baseUrl: opts.ollamaUrl, windowSize, rag: ragRouter, recentMessages: RAG_RECENT, store, fetch: doFetch, onWarning: (w) => warnings.push(w),
             onTurn: (e) => { // Glass Box : l'entrée réellement envoyée, la sortie, le checkpoint, le modèle
               const ctx = e.sent.slice(e.sent.length - e.contextCount - 1, -1).map((m) => ({ role: m.role, content: m.content, origin: 'recent' as const }));
               turnLog.append({ session: e.tabId, ts: new Date().toISOString(), dialect: 'direct', model: e.model, parentHash: e.parentHash, checkpointHash: e.checkpoint.hash, question: e.userText,
@@ -358,7 +415,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       return send(res, h.kind === 'engine-unreachable' || h.kind === 'engine-error' ? 502 : 500, { error: h.message, kind: h.kind });
     }
   });
-  server.on('close', () => { void proxy?.close(); });
+  server.on('close', () => { void proxy?.close(); classique?.close(); });
   return server;
 }
 

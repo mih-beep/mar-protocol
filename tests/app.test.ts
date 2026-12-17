@@ -206,6 +206,10 @@ test('app : curseur de fenêtre (validation, avertissement, transmission) et RAG
     await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'Mon code de coffre est 4242' });
     await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'cuisine' });
     await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'pâtes' });
+    // Deux échanges de remplissage : le passage sort de la fenêtre récente (6 derniers messages), sinon le modèle le reçoit
+    // déjà et le RAG ne compte plus comme apport. L'assertion ci-dessous reste la même.
+    await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'fond 1' });
+    await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'fond 2' });
     const t = await (await post(`${url}/api/chat`, { session: 'w1', model: 'fake', message: 'rappelle mon code de coffre', windowSize: 8000 })).json() as { windowSize: number; rag?: { verified: number; rejected: unknown[] }; warnings: string[] };
     assert.equal(t.windowSize, 8000);
     assert.ok((t.rag?.verified ?? 0) >= 1); assert.equal(t.rag?.rejected.length, 0);
