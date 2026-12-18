@@ -9,7 +9,7 @@ import type { MARBackend } from '../backend/types.js';
 import { memoryBadge, type Badge } from '../logic/badge.js';
 import { Controller } from '../logic/controller.js';
 import { Journal, captureJsErrors, isExpert, setExpert, type EventTargetLike } from '../logic/journal.js';
-import { ragOptions, type RuntimeCapabilities } from '../logic/rag.js';
+import { SEMANTIC_INFO, indexSummary, progressLabel, ragOptions, type RuntimeCapabilities } from '../logic/rag.js';
 import { WINDOW_PRESETS, proxyUrl, type RagMode } from '../logic/settings.js';
 import { exportValise, importValise } from '../logic/valise.js';
 import { h } from './dom.js';
@@ -114,6 +114,35 @@ export async function mount(root: HTMLElement): Promise<void> {
     h('p', { class: 'note' }, 'Une fenêtre plus petite est plus rapide et plus légère ; une plus grande lit plus de texte d\'un coup. MAR garde le reste sur le disque.'));
 
   // --- panneau 3 : RAG ---
+  // Indexation du modèle embarqué : visible seulement quand le mode Sémantique est disponible ET choisi.
+  // Optionnelle : la recherche indexe aussi à la volée les messages qui manquent ; le bouton les calcule d'avance.
+  const indexBox = h('div', {});
+  const indexBtn = h('button', {}, 'Indexer');
+  const bar = h('progress', { max: '1', value: '0' });
+  const barLabel = h('small', { class: 'note' });
+  const statsLine = h('p', { class: 'note' });
+  const paintStats = async () => {
+    try { statsLine.textContent = indexSummary(await backend.ragStatus()); } catch (e) { statsLine.textContent = (e as Error).message; }
+  };
+  indexBtn.addEventListener('click', async () => {
+    indexBtn.disabled = true; bar.max = 1; bar.value = 0; barLabel.textContent = 'Indexation en cours…';
+    try {
+      const r = await backend.ragIndex((p) => { bar.max = Math.max(p.total, 1); bar.value = p.done; barLabel.textContent = progressLabel(p); });
+      barLabel.textContent = `Terminé : ${r.indexed} passage(s) ajouté(s)${r.errors ? `, ${r.errors} erreur(s)` : ''}.`;
+    } catch (e) {
+      barLabel.textContent = `Indexation impossible : ${(e as Error).message}`;
+    } finally {
+      indexBtn.disabled = false;
+      await paintStats();
+    }
+  });
+  indexBox.append(h('p', { class: 'note' }, SEMANTIC_INFO), h('div', { class: 'row' }, indexBtn, bar), barLabel, statsLine);
+  const refreshIndex = () => {
+    const on = s().rag === 'semantic' && caps?.embeddings === true;
+    indexBox.hidden = !on;
+    if (on) void paintStats();
+  };
+
   const ragBox = h('div', {});
   const paintRag = () => {
     ragBox.replaceChildren(...ragOptions(caps).map((o) => {
@@ -121,10 +150,11 @@ export async function mount(root: HTMLElement): Promise<void> {
       r.addEventListener('change', () => { ctl.setRag(o.mode as RagMode); paintRag(); });
       return h('label', { class: 'row' }, r, o.label, ...(o.reason ? [h('small', { class: 'note' }, ` — ${o.reason}`)] : []));
     }));
+    refreshIndex();
   };
   const entity = h('input', { type: 'text', value: s().npcEntityId, placeholder: 'identifiant de l\'entité (jeu)' });
   entity.addEventListener('change', () => ctl.configure({ npcEntityId: entity.value }));
-  const p3 = h('section', {}, h('h2', {}, '3 · Recherche (RAG)'), ragBox, entity);
+  const p3 = h('section', {}, h('h2', {}, '3 · Recherche (RAG)'), ragBox, indexBox, entity);
 
   // --- panneau 4 : valise ---
   const badge = h('span', { class: 'badge gray' }, 'Aucun fichier'); const detail = h('p', { class: 'note' });

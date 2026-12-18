@@ -10,7 +10,7 @@ import * as sdk from '../src/index.js';
 import { removeTree } from '../src/portable.js';
 import { createHandler } from '../app-android/nodejs-project/handler.mjs';
 import { DEFAULT_SETTINGS, WINDOW_PRESETS, loadSettings, normalizeSettings, proxyUrl, saveSettings, setWindowIndex, startProblem, toProxyConfig, windowTokens } from '../app-android/src/logic/settings.js';
-import { effectiveRag, ragOptions } from '../app-android/src/logic/rag.js';
+import { SEMANTIC_INFO, effectiveRag, indexSummary, progressLabel, ragOptions } from '../app-android/src/logic/rag.js';
 import { memoryBadge } from '../app-android/src/logic/badge.js';
 import { exportValise, importValise } from '../app-android/src/logic/valise.js';
 import { Controller } from '../app-android/src/logic/controller.js';
@@ -132,4 +132,96 @@ test('canal : méthode inconnue, délai dépassé, base64 aller-retour', async (
   await assert.rejects(dead.proxyStatus(), (e: Error) => e instanceof BackendError && /n'a pas répondu/.test(e.message));
   const big = Uint8Array.from({ length: 100_000 }, (_, i) => i % 256);
   assert.deepEqual(fromBase64(toBase64(big)), big);
+});
+
+/** Canal bidirectionnel en mémoire : les événements du moteur (progression) arrivent sur le canal, comme avec le plugin. */
+function duplex() {
+  const ls = new Map<string, (p: unknown) => void>();
+  let handle: (r: unknown) => Promise<unknown> = async () => ({});
+  const channel: NodeChannel = {
+    on: (e, l) => void ls.set(e, l),
+    send: async (e, p) => { if (e === 'mar:req') { const res = await handle(JSON.parse(JSON.stringify(p))); queueMicrotask(() => ls.get('mar:res')!(JSON.parse(JSON.stringify(res)))); } },
+  };
+  const emit = (event: string, data: unknown) => ls.get(event)?.(JSON.parse(JSON.stringify(data)));
+  return { channel, emit, bind: (h: (r: unknown) => Promise<unknown>) => { handle = h; } };
+}
+
+/** Dossier de modèle factice : un manifeste valide et un fichier listé (pas de poids : le chargeur est factice). */
+function fakeModelDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'andModel-'));
+  fs.writeFileSync(path.join(dir, 'config.json'), '{"fake":true}');
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
+    model: 'multilingual-e5-small', source: 'test', dtype: 'q8', dimensions: 384,
+    prefixes: { query: 'query: ', passage: 'passage: ' }, files: [{ path: 'config.json', sha256: null }],
+  }));
+  return dir;
+}
+
+/** Chargeur factice : un vecteur déterministe de 384 dimensions par texte (même texte, même vecteur). Pas de vraie sémantique. */
+const fakeLoader = async () => async (inputs: string[]) => ({
+  tolist: () => inputs.map((t) => Array.from({ length: 384 }, (_, i) => ((t.charCodeAt(i % t.length) || 1) * (i + 1)) % 97 / 97 + 0.01)),
+});
+
+test('recherche sémantique embarquée (vrai SDK, chargeur factice) : capacité, démarrage, indexation avec progression', async () => {
+  const model = fakeModelDir();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'andSem-'));
+  const upstream = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ id: 'x', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'réponse' }, finish_reason: 'stop' }] })); }); });
+  await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+  const up = `http://127.0.0.1:${(upstream.address() as { port: number }).port}/v1`;
+  const d = duplex();
+  const handler = createHandler(sdk, dir, { nodeVersion: '18.20.0', sqliteAvailable: false, modelDir: model, embeddingsLoader: fakeLoader, emit: d.emit });
+  d.bind(handler);
+  const B = new NodeMobileBackend(d.channel);
+  try {
+    assert.equal((await B.capabilities()).embeddings, true, 'modèle présent : le mode sémantique est annoncé');
+    assert.deepEqual(await B.ragStatus(), { indexed: 0, invalid: false, reason: null, bytes: 0 }, 'index vide au départ');
+    const st = await B.startProxy({ port: 18093, upstreamUrl: up, windowSize: 4000, autoWindow: false, rag: 'semantic', kvAccel: false });
+    assert.equal(st.running, true);
+    const r = await fetch(`${st.url}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'm', messages: [{ role: 'user', content: 'Mon budget annuel de financement' }] }) });
+    assert.equal(r.status, 200); await r.text();
+    assert.equal((await B.stopProxy()).running, false);
+    const seen: Array<{ done: number; total: number }> = [];
+    const res = await B.ragIndex((p) => seen.push(p));
+    assert.ok(res.indexed >= 1, `au moins un passage indexé (reçu : ${JSON.stringify(res)})`);
+    assert.ok(seen.length >= 1, 'la progression est remontée à l\'interface');
+    const last = seen[seen.length - 1];
+    assert.equal(last.done, last.total, 'la dernière progression est complète');
+    const after = await B.ragStatus();
+    assert.ok(after.indexed >= 1); assert.ok(after.bytes > 0); assert.equal(after.invalid, false);
+    assert.equal((await B.ragIndex()).indexed, 0, 'une seconde indexation ne recalcule rien');
+  } finally {
+    await B.stopProxy().catch(() => {});
+    upstream.closeAllConnections(); upstream.close();
+    removeTree(dir); removeTree(model);
+  }
+});
+
+test('recherche sémantique absente : refus clair, jamais un faux « activé »', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'andNoModel-'));
+  const none = createHandler(sdk, path.join(dir, 'a'), { sqliteAvailable: false });
+  const empty = createHandler(sdk, path.join(dir, 'b'), { sqliteAvailable: false, modelDir: path.join(dir, 'absent') });
+  try {
+    assert.equal(((await none({ id: 1, method: 'capabilities' })) as { result: { embeddings: boolean } }).result.embeddings, false);
+    assert.equal(((await empty({ id: 2, method: 'capabilities' })) as { result: { embeddings: boolean } }).result.embeddings, false, 'dossier sans manifeste : absent');
+    const start = await none({ id: 3, method: 'startProxy', params: { port: 18094, upstreamUrl: 'http://127.0.0.1:9/v1', windowSize: 4000, autoWindow: false, rag: 'semantic', kvAccel: false } }) as { ok: boolean; error: string };
+    assert.equal(start.ok, false); assert.match(start.error, /n'est pas installé dans cette version/);
+    const idx = await none({ id: 4, method: 'ragIndex', params: {} }) as { ok: boolean; error: string };
+    assert.equal(idx.ok, false); assert.match(idx.error, /n'est pas installé/);
+    const status = await empty({ id: 5, method: 'ragStatus', params: {} }) as { ok: boolean };
+    assert.equal(status.ok, false);
+  } finally {
+    removeTree(dir);
+  }
+});
+
+test('RAG Android : le mode sémantique suit le modèle embarqué ; libellés de l\'index sans jargon', () => {
+  assert.equal(ragOptions({ nodeVersion: '24.5.0', sqliteFts: true, embeddings: true })[1].enabled, true);
+  assert.match(ragOptions({ nodeVersion: '24.5.0', sqliteFts: true, embeddings: false })[1].reason!, /recherche par mots/);
+  assert.equal(indexSummary({ indexed: 0, invalid: false, bytes: 0 }), "Rien n'est encore indexé. Cliquez sur « Indexer ».");
+  assert.equal(indexSummary({ indexed: 12, invalid: false, bytes: 2 * 1048576 }), '12 passage(s) indexé(s) · 2.0 Mo sur ce téléphone');
+  assert.match(indexSummary({ indexed: 3, invalid: true, bytes: 0 }), /autre modèle/);
+  assert.equal(progressLabel({ done: 0, total: 0 }), 'Rien à indexer');
+  assert.equal(progressLabel({ done: 3, total: 10 }), '3 / 10 passages');
+  assert.match(SEMANTIC_INFO, /~118 Mo · 0 réseau · 384 dim/);
+  assert.doesNotMatch(SEMANTIC_INFO + indexSummary({ indexed: 1, invalid: false, bytes: 1 }), /embedding|vecteur/i, 'pas de jargon dans les textes visibles');
 });

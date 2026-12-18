@@ -1,4 +1,4 @@
-import type { MARBackend, ProxyStatus } from './types.js';
+import type { MARBackend, ProxyStatus, RagIndexResult, RagProgress, RagStatus } from './types.js';
 import type { ProxyConfig } from '../logic/settings.js';
 import { proxyUrl } from '../logic/settings.js';
 import type { RuntimeCapabilities } from '../logic/rag.js';
@@ -18,4 +18,14 @@ export class MockBackend implements MARBackend {
   async exportMar(): Promise<Uint8Array> { return new TextEncoder().encode('MAR-MOCK'); }
   async verifyMar(b: Uint8Array): Promise<VerifyResult> { return new TextDecoder().decode(b).startsWith('MAR-MOCK') ? { ok: true, sessions: 1, messages: 2 } : { ok: false, error: 'fichier altéré (simulation)' }; }
   async importMar(b: Uint8Array) { this.imported.push(b); return { imported: 1, messagesAdded: 2 }; }
+  // Aperçu : même refus que le vrai moteur quand le modèle manque, et aucune indexation simulée (rien n'est calculé ici).
+  async ragStatus(): Promise<RagStatus> {
+    if (!this.caps.embeddings) throw new Error('modèle sémantique absent (aperçu)');
+    return { indexed: 0, invalid: false, reason: null, bytes: 0 };
+  }
+  async ragIndex(onProgress?: (p: RagProgress) => void): Promise<RagIndexResult> {
+    if (!this.caps.embeddings) throw new Error('modèle sémantique absent (aperçu)');
+    onProgress?.({ done: 0, total: 0 });
+    return { indexed: 0, skipped: 0, errors: 0 };
+  }
 }
