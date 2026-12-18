@@ -177,6 +177,16 @@ Compatible clients: the app runs the proxy on the device itself (`http://127.0.0
 
 Not verified: the workflow has never run in this project, and the APK has not been installed on a device.
 
+#### Download the desktop app (test build)
+
+`app-desktop/` runs the same interface as `npm run app` in an Electron window, on Linux, Windows and macOS. The server runs inside the app, on `127.0.0.1` only. Pushing a tag named `desktop-v*` (for example `desktop-v0.1`) runs `.github/workflows/desktop.yml`. It builds an AppImage and a deb (Linux), an NSIS installer (Windows) and a dmg (macOS), and attaches them to the GitHub release of that tag, as a pre-release. The installers are not signed: Windows may show a SmartScreen warning and macOS may block the app. To run from source, see [app-desktop/README-desktop.md](app-desktop/README-desktop.md).
+
+```bash
+git tag -a desktop-v0.1 -m "Application de bureau de test" && git push origin desktop-v0.1
+```
+
+Status: the desktop workflow has not run yet.
+
 #### Browser extension: MAR Observer (experimental, observation only)
 
 `extension/` is a Manifest V3 extension. It observes the last question and answer on claude.ai, chatgpt.com and gemini.google.com once the answer is complete, and seals each exchange in a SHA-256 hash chain kept in the browser. It sends nothing, rewrites no request, and does not reduce tokens or quotas. The chain is unsigned: it shows that the journal was not changed, not who wrote it. Its page selectors are unverified and it has not been run in a real browser. Verify an export outside the browser with `node extension/tools/verify-journal.mjs <file>`. Details and limits: [extension/README.md](extension/README.md).

@@ -178,6 +178,16 @@ Clients compatibles : l'application fait tourner le proxy sur l'appareil lui-mê
 
 Non vérifié : le workflow n'a jamais été exécuté dans ce projet, et l'APK n'a pas été installé sur un appareil.
 
+#### Télécharger l'app desktop (version de test)
+
+`app-desktop/` fait tourner la même interface que `npm run app` dans une fenêtre Electron, sur Linux, Windows et macOS. Le serveur tourne dans l'application, sur `127.0.0.1` seulement. Un tag `desktop-v*` (par exemple `desktop-v0.1`) lance `.github/workflows/desktop.yml`. Le workflow produit une AppImage et un deb (Linux), un installeur NSIS (Windows) et un dmg (macOS), puis les joint à la release GitHub de ce tag, en pré-version. Les installeurs ne sont pas signés : Windows peut afficher un avertissement SmartScreen et macOS peut bloquer l'application. Pour lancer depuis les sources, voir [app-desktop/README-desktop.md](app-desktop/README-desktop.md).
+
+```bash
+git tag -a desktop-v0.1 -m "Application de bureau de test" && git push origin desktop-v0.1
+```
+
+État : le workflow desktop n'a pas encore été exécuté.
+
 #### Extension navigateur : MAR Observateur (expérimentale, observation seule)
 
 `extension/` est une extension Manifest V3. Elle observe la dernière question et réponse de claude.ai, chatgpt.com et gemini.google.com une fois la réponse terminée, et scelle chaque échange dans une chaîne de hachages SHA-256 conservée dans le navigateur. Elle n'envoie rien, ne réécrit aucune requête et ne réduit ni les tokens ni les quotas. La chaîne n'est pas signée : elle montre qu'un journal n'a pas été modifié, pas qui l'a écrit. Ses sélecteurs de page ne sont pas vérifiés et elle n'a pas tourné dans un vrai navigateur. Vérifiez un export hors navigateur avec `node extension/tools/verify-journal.mjs <fichier>`. Détails et limites : [extension/README.md](extension/README.md).

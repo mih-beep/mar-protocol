@@ -1,0 +1,84 @@
+name: Desktop
+
+# Compile l'application de bureau (Electron) quand un tag desktop-v* est poussé, sur Linux, Windows et macOS,
+# puis joint les installeurs à la release GitHub de ce tag, en pré-version.
+# Installeurs non signés : Windows (SmartScreen) et macOS (Gatekeeper) demandent une confirmation manuelle.
+# État : workflow écrit, pas encore exécuté. Le premier tag desktop-v* en sera le premier test.
+
+on:
+  push:
+    tags:
+      - 'desktop-v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # Node 24 : même Node que l'Electron 45 embarqué et que l'APK ; node:sqlite y est natif.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      # Le serveur est compilé à partir de app/ et src/ du SDK racine : npm ci à la racine d'abord.
+      - name: Installer les dépendances du SDK (racine)
+        run: npm ci
+
+      - name: Installer les dépendances de l'application de bureau
+        working-directory: app-desktop
+        run: |
+          echo "::warning::app-desktop n'a pas de package-lock.json : npm install n'est pas reproductible"
+          npm install
+
+      - name: Compiler le serveur, le vérifier et empaqueter
+        working-directory: app-desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run build
+
+      - name: Déposer les installeurs en artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: |
+            app-desktop/release/*.AppImage
+            app-desktop/release/*.deb
+            app-desktop/release/*.exe
+            app-desktop/release/*.dmg
+          if-no-files-found: error
+
+  release:
+    name: Joindre les installeurs à la release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: installeurs
+          merge-multiple: true
+
+      - name: Publier sur la release du tag
+        uses: softprops/action-gh-release@v2
+        with:
+          files: installeurs/*
+          fail_on_unmatched_files: true
+          prerelease: true
+          name: MAR Desktop ${{ github.ref_name }} (test)
+          body: |
+            Application de bureau MAR, version de test. Installeurs non signés.
+            Windows peut bloquer l'installeur (SmartScreen) ; macOS peut bloquer l'application (Gatekeeper).
