@@ -195,6 +195,15 @@ The Capawesome Node plugin does support iOS, through Swift Package Manager, so a
 
 `extension/` is a Manifest V3 extension. It observes the last question and answer on claude.ai, chatgpt.com and gemini.google.com once the answer is complete, and seals each exchange in a SHA-256 hash chain kept in the browser. It sends nothing, rewrites no request, and does not reduce tokens or quotas. The chain is unsigned: it shows that the journal was not changed, not who wrote it. Its page selectors are unverified and it has not been run in a real browser. Verify an export outside the browser with `node extension/tools/verify-journal.mjs <file>`. Details and limits: [extension/README.md](extension/README.md).
 
+## Language / Langue
+
+The MAR App (and the desktop app, which shows the same page) is available in **French** and **English**, and in nothing else for now. On first launch it follows your browser language: French if it starts with `fr`, English otherwise. Change it in **Settings** (bottom of the left sidebar, in beginner and expert modes alike). The choice is kept in the browser, and the page reloads to apply it.
+
+Scope, precisely:
+- Translated: every text of the page, the messages it shows, the search-engine descriptions, and the errors the server reports. The server sends a stable `code` next to its French message, and the page translates the code.
+- Not translated yet: the messages that come from the MAR SDK's integrity checks (for example a broken chain) and the technical details they quote. The Android app has its own interface, which is still French only. Documentation files other than these READMEs stay in English or French as they are.
+- The API keeps its French `error` field for existing callers; new callers can use `code` and `kind` instead.
+
 ## Honest limits
 
 * **The browser extension has not run in a real browser.** Its page selectors are unverified (`extension/adapters.js`), and the sealed journal is stored in clear text in the browser profile. Its logic and its guard rails are tested under Node only.

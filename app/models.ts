@@ -11,7 +11,8 @@ import { pipeline } from 'node:stream/promises';
 import type { IncomingMessage } from 'node:http';
 
 export class ModelError extends Error {
-  constructor(public readonly status: number, message: string) {
+  /** Code stable pour l'interface (traduit côté client) ; `message` reste le texte de repli. */
+  constructor(public readonly status: number, message: string, public readonly code?: string, public readonly params?: Record<string, string | number>) {
     super(message);
     this.name = 'ModelError';
   }
@@ -43,7 +44,7 @@ export class ModelLibrary {
       return Array.isArray(raw) ? raw : [];
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
-      throw new ModelError(500, 'manifeste des modèles illisible');
+      throw new ModelError(500, 'manifeste des modèles illisible', 'manifest-unreadable');
     }
   }
 
@@ -55,16 +56,16 @@ export class ModelLibrary {
 
   /** Reçoit le fichier en flux : hash calculé au vol, taille bornée, signature GGUF vérifiée, rename atomique. */
   async upload(file: string, req: IncomingMessage, expectedSha256?: string): Promise<ManifestEntry> {
-    if (!FILE_RE.test(file)) throw new ModelError(400, 'nom de fichier invalide (lettres, chiffres, . _ - ; extension .gguf)');
-    if (expectedSha256 !== undefined && !SHA_RE.test(expectedSha256)) throw new ModelError(400, 'sha256 attendu invalide (64 caractères hexadécimaux)');
+    if (!FILE_RE.test(file)) throw new ModelError(400, 'nom de fichier invalide (lettres, chiffres, . _ - ; extension .gguf)', 'file-name-invalid');
+    if (expectedSha256 !== undefined && !SHA_RE.test(expectedSha256)) throw new ModelError(400, 'sha256 attendu invalide (64 caractères hexadécimaux)', 'sha-invalid');
     await fsp.mkdir(this.dir, { recursive: true });
-    if ((await this.list()).some((e) => e.file === file)) throw new ModelError(409, `${file} existe déjà`);
+    if ((await this.list()).some((e) => e.file === file)) throw new ModelError(409, `${file} existe déjà`, 'file-exists', { file });
 
     const declared = Number(req.headers['content-length']);
-    if (Number.isFinite(declared) && declared > this.maxBytes) throw new ModelError(413, `fichier trop gros (limite ${this.maxBytes} octets)`);
+    if (Number.isFinite(declared) && declared > this.maxBytes) throw new ModelError(413, `fichier trop gros (limite ${this.maxBytes} octets)`, 'file-too-large');
     if (Number.isFinite(declared) && declared > 0) {
       const st = await fsp.statfs(this.dir);
-      if (st.bavail * st.bsize < declared * 1.02) throw new ModelError(507, 'espace disque insuffisant');
+      if (st.bavail * st.bsize < declared * 1.02) throw new ModelError(507, 'espace disque insuffisant', 'disk-space-short');
     }
 
     const finalPath = path.join(this.dir, file);
@@ -76,10 +77,10 @@ export class ModelLibrary {
     const gate = new Transform({
       transform(chunk: Buffer, _enc, cb) {
         bytes += chunk.length;
-        if (bytes > maxBytes) return cb(new ModelError(413, 'fichier trop gros'));
+        if (bytes > maxBytes) return cb(new ModelError(413, 'fichier trop gros', 'file-too-large'));
         if (head.length < 4) {
           head = Buffer.concat([head, chunk.subarray(0, 4 - head.length)]);
-          if (head.length >= 4 && head.toString('latin1') !== 'GGUF') return cb(new ModelError(400, "ce fichier n'est pas un GGUF (signature absente)"));
+          if (head.length >= 4 && head.toString('latin1') !== 'GGUF') return cb(new ModelError(400, "ce fichier n'est pas un GGUF (signature absente)", 'not-gguf'));
         }
         hash.update(chunk);
         cb(null, chunk);
@@ -90,16 +91,16 @@ export class ModelLibrary {
     } catch (err) {
       await fsp.rm(partPath, { force: true });
       if (err instanceof ModelError) throw err;
-      throw new ModelError(400, `téléversement interrompu (${(err as Error).message})`);
+      throw new ModelError(400, `téléversement interrompu (${(err as Error).message})`, 'upload-interrupted', { detail: (err as Error).message });
     }
     if (bytes < 4 || head.toString('latin1') !== 'GGUF') {
       await fsp.rm(partPath, { force: true });
-      throw new ModelError(400, "ce fichier n'est pas un GGUF (signature absente)");
+      throw new ModelError(400, "ce fichier n'est pas un GGUF (signature absente)", 'not-gguf');
     }
     const sha256 = hash.digest('hex');
     if (expectedSha256 !== undefined && expectedSha256.toLowerCase() !== sha256) {
       await fsp.rm(partPath, { force: true });
-      throw new ModelError(422, `empreinte différente de celle attendue (reçu ${sha256})`);
+      throw new ModelError(422, `empreinte différente de celle attendue (reçu ${sha256})`, 'sha-mismatch', { received: sha256 });
     }
     await fsp.rename(partPath, finalPath);
     const entry: ManifestEntry = { file, bytes, sha256, uploadedAt: new Date().toISOString() };
@@ -112,13 +113,13 @@ export class ModelLibrary {
    * Le fichier est revérifié avant envoi : s'il a changé sur le disque depuis le téléversement, on refuse.
    */
   async register(file: string, modelName: string, ollamaUrl: string, doFetch: typeof fetch = fetch): Promise<void> {
-    if (!OLLAMA_NAME_RE.test(modelName)) throw new ModelError(400, 'nom de modèle invalide (minuscules, chiffres, . _ : -)');
+    if (!OLLAMA_NAME_RE.test(modelName)) throw new ModelError(400, 'nom de modèle invalide (minuscules, chiffres, . _ : -)', 'model-name-invalid');
     const entry = (await this.list()).find((e) => e.file === file);
-    if (!entry) throw new ModelError(404, `${file} n'est pas dans le manifeste`);
+    if (!entry) throw new ModelError(404, `${file} n'est pas dans le manifeste`, 'not-in-manifest', { file });
     const full = path.join(this.dir, entry.file);
     const h = crypto.createHash('sha256');
     for await (const chunk of fs.createReadStream(full)) h.update(chunk as Buffer);
-    if (h.digest('hex') !== entry.sha256) throw new ModelError(409, `${file} a changé depuis son téléversement : empreinte différente`);
+    if (h.digest('hex') !== entry.sha256) throw new ModelError(409, `${file} a changé depuis son téléversement : empreinte différente`, 'file-changed', { file });
 
     const base = ollamaUrl.replace(/\/+$/, '');
     const digest = `sha256:${entry.sha256}`;
@@ -131,19 +132,22 @@ export class ModelLibrary {
           // @ts-expect-error `duplex` n'est pas encore dans les types DOM de Node
           duplex: 'half'
         });
-        if (!push.ok) throw new ModelError(502, `Ollama a refusé le blob : HTTP ${push.status}`);
+        if (!push.ok) throw new ModelError(502, `Ollama a refusé le blob : HTTP ${push.status}`, 'ollama-blob-refused', { status: push.status });
       } else if (!head.ok) {
-        throw new ModelError(502, `Ollama a répondu HTTP ${head.status} à la vérification du blob`);
+        throw new ModelError(502, `Ollama a répondu HTTP ${head.status} à la vérification du blob`, 'ollama-blob-check', { status: head.status });
       }
       const create = await doFetch(`${base}/api/create`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ model: modelName, files: { [entry.file]: digest }, stream: false })
       });
-      if (!create.ok) throw new ModelError(502, `Ollama a refusé la création : HTTP ${create.status} ${(await create.text().catch(() => '')).slice(0, 200)}`);
+      if (!create.ok) {
+        const detail = (await create.text().catch(() => '')).slice(0, 200);
+        throw new ModelError(502, `Ollama a refusé la création : HTTP ${create.status} ${detail}`, 'ollama-create-refused', { status: create.status, detail });
+      }
     } catch (err) {
       if (err instanceof ModelError) throw err;
-      throw new ModelError(502, `Ollama injoignable sur ${base} (${(err as Error).message})`);
+      throw new ModelError(502, `Ollama injoignable sur ${base} (${(err as Error).message})`, 'ollama-unreachable-at', { base, detail: (err as Error).message });
     }
   }
 }

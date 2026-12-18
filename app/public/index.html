@@ -62,200 +62,213 @@
 <body data-mode="debutant">
 <aside>
   <h1>MAR</h1>
-  <div class="sub">Votre mémoire de conversation, vérifiée, sur cet ordinateur</div>
-  <div class="side-foot" style="border-top:0;border-bottom:1px solid var(--line)"><button class="primary" id="new">Nouvelle conversation</button></div>
+  <div class="sub" data-i18n="side.tagline">Votre mémoire de conversation, vérifiée, sur cet ordinateur</div>
+  <div class="side-foot" style="border-top:0;border-bottom:1px solid var(--line)"><button class="primary" id="new" data-i18n="side.new">Nouvelle conversation</button></div>
   <div id="sessions"></div>
   <div class="side-foot">
-    <button id="mode" title="Passer du mode simple au mode détaillé">Mode : débutant</button>
-    <button id="open-models">Modèles</button>
+    <button id="mode" data-i18n-title="side.modeTitle" title="Passer du mode simple au mode détaillé" data-i18n="side.modeBeginner">Mode : débutant</button>
+    <button id="open-models" data-i18n="side.models">Modèles</button>
+    <button id="open-settings" data-i18n="side.settings">Réglages</button>
     <div class="note" id="engine-state">…</div>
   </div>
 </aside>
 <main data-tab="home">
   <nav id="tabs">
-    <button class="on" data-tab="home">Accueil</button>
-    <button data-tab="chat">Conversation</button>
-    <button data-tab="memory">Mémoire</button>
-    <button data-tab="proxy">Passerelle</button>
-    <button data-tab="help">Aide</button>
+    <button class="on" data-tab="home" data-i18n="tabs.home">Accueil</button>
+    <button data-tab="chat" data-i18n="tabs.chat">Conversation</button>
+    <button data-tab="memory" data-i18n="tabs.memory">Mémoire</button>
+    <button data-tab="proxy" data-i18n="tabs.proxy">Passerelle</button>
+    <button data-tab="help" data-i18n="tabs.help">Aide</button>
   </nav>
 
   <section class="panel" id="tab-home">
     <div class="card" id="stats-card">
       <div class="row" style="justify-content:space-between">
-        <h3 style="margin:0">En chiffres</h3>
-        <label class="note">Période
+        <h3 style="margin:0" data-i18n="stats.title">En chiffres</h3>
+        <label class="note"><span data-i18n="stats.period">Période</span>
           <select id="stats-range">
-            <option value="today">Aujourd'hui</option>
-            <option value="week">7 derniers jours</option>
-            <option value="month">30 derniers jours</option>
-            <option value="all">Tout</option>
+            <option value="today" data-i18n="range.today">Aujourd'hui</option>
+            <option value="week" data-i18n="range.week">7 derniers jours</option>
+            <option value="month" data-i18n="range.month">30 derniers jours</option>
+            <option value="all" data-i18n="range.all">Tout</option>
           </select>
         </label>
       </div>
       <div class="headline" id="stats-headline">…</div>
-      <div class="note">Comparaison : ce que l'IA aurait lu sans MAR, face à ce qu'elle a réellement lu. Les mots sont une estimation.</div>
-      <div class="meta">Sans mémoire</div>
+      <div class="note" data-i18n="stats.explain">Comparaison : ce que l'IA aurait lu sans MAR, face à ce qu'elle a réellement lu. Les mots sont une estimation.</div>
+      <div class="meta" data-i18n="stats.without">Sans mémoire</div>
       <div class="bar" id="bar-without"><span style="width:0%"></span></div>
-      <div class="meta">Avec mémoire</div>
+      <div class="meta" data-i18n="stats.with">Avec mémoire</div>
       <div class="bar with" id="bar-with"><span style="width:0%"></span></div>
       <div class="note" id="stats-compare"></div>
       <div class="note" id="stats-expert" data-expert></div>
     </div>
 
     <div class="card">
-      <h3>Passerelle</h3>
-      <p class="note">Elle relie vos applications d'IA à MAR : chaque échange passe par elle et reste gardé, vérifié.</p>
-      <div class="row"><span id="home-px-state"><span class="dot"></span>Inactive</span><button class="primary" id="home-px-toggle">Démarrer la passerelle</button></div>
-      <div class="row" id="home-px-urlrow" hidden><span class="url" id="home-px-url"></span><button id="home-px-copy">Copier</button></div>
-      <div class="row"><a href="#" id="home-help" class="note">Comprendre la passerelle</a></div>
+      <h3 data-i18n="home.proxyTitle">Passerelle</h3>
+      <p class="note" data-i18n="home.proxyText">Elle relie vos applications d'IA à MAR : chaque échange passe par elle et reste gardé, vérifié.</p>
+      <div class="row"><span id="home-px-state"><span class="dot"></span><span data-i18n="px.inactive">Inactive</span></span><button class="primary" id="home-px-toggle" data-i18n="px.start">Démarrer la passerelle</button></div>
+      <div class="row" id="home-px-urlrow" hidden><span class="url" id="home-px-url"></span><button id="home-px-copy" data-i18n="px.copy">Copier</button></div>
+      <div class="row"><a href="#" id="home-help" class="note" data-i18n="home.proxyHelp">Comprendre la passerelle</a></div>
     </div>
 
     <div class="card">
-      <h3>Mémoire</h3>
-      <div class="row"><span class="pill" id="home-mem">○ Aucune archive</span></div>
-      <p class="note">Votre mémoire tient dans un seul fichier que vous pouvez copier, envoyer, ou importer ailleurs. Rien n'est écrasé à l'import.</p>
-      <div class="row"><button id="home-mem-tab">Ouvrir la mémoire</button></div>
+      <h3 data-i18n="home.memTitle">Mémoire</h3>
+      <div class="row"><span class="pill" id="home-mem" data-i18n="mem.pillNone">○ Aucune archive</span></div>
+      <p class="note" data-i18n="home.memText">Votre mémoire tient dans un seul fichier que vous pouvez copier, envoyer, ou importer ailleurs. Rien n'est écrasé à l'import.</p>
+      <div class="row"><button id="home-mem-tab" data-i18n="home.memOpen">Ouvrir la mémoire</button></div>
     </div>
 
     <div class="card">
-      <h3>Mémoire active</h3>
-      <p class="note">Plus elle est grande, plus l'IA lit de texte d'un coup, mais la réponse peut être plus lente. MAR retrouve le reste dans votre mémoire.</p>
+      <h3 data-i18n="home.activeTitle">Mémoire active</h3>
+      <p class="note" data-i18n="home.activeText">Plus elle est grande, plus l'IA lit de texte d'un coup, mais la réponse peut être plus lente. MAR retrouve le reste dans votre mémoire.</p>
       <div class="row" id="home-mem-active"></div>
     </div>
 
     <div class="card">
-      <h3>Recherche dans vos conversations</h3>
-      <p class="note">Choisissez comment MAR retrouve les passages utiles. Le choix est gardé ; il ne touche ni à vos conversations ni à votre mémoire.</p>
+      <h3 data-i18n="home.searchTitle">Recherche dans vos conversations</h3>
+      <p class="note" data-i18n="home.searchText">Choisissez comment MAR retrouve les passages utiles. Le choix est gardé ; il ne touche ni à vos conversations ni à votre mémoire.</p>
       <div id="rag-options"></div>
       <div class="note" id="rag-note"></div>
       <div class="row" data-expert><span class="note" id="rag-expert"></span></div>
     </div>
 
     <div class="card">
-      <h3>Derniers échanges</h3>
-      <p class="note">Donnez un pouce : il vous sert à juger les réponses, MAR ne l'interprète pas.</p>
+      <h3 data-i18n="home.toursTitle">Derniers échanges</h3>
+      <p class="note" data-i18n="home.toursText">Donnez un pouce : il vous sert à juger les réponses, MAR ne l'interprète pas.</p>
       <div id="home-tours"></div>
     </div>
   </section>
 
   <section class="panel" id="tab-help" hidden>
-    <h2>Comprendre la passerelle</h2>
-    <p class="note">En une minute, sans jargon.</p>
+    <h2 data-i18n="help.title">Comprendre la passerelle</h2>
+    <p class="note" data-i18n="help.lead">En une minute, sans jargon.</p>
 
     <div class="card">
-      <h3>Sans passerelle</h3>
-      <div class="schema">Vous  --&gt;  Application d'IA  --&gt;  Réponse
+      <h3 data-i18n="help.noGateway">Sans passerelle</h3>
+      <div class="schema" data-i18n="help.noGatewaySchema">Vous  --&gt;  Application d'IA  --&gt;  Réponse
                  (la conversation s'efface à la fermeture)</div>
     </div>
     <div class="card">
-      <h3>Avec la passerelle</h3>
-      <div class="schema">Vous  --&gt;  Passerelle MAR  --&gt;  Application d'IA  --&gt;  Réponse
+      <h3 data-i18n="help.gateway">Avec la passerelle</h3>
+      <div class="schema" data-i18n="help.gatewaySchema">Vous  --&gt;  Passerelle MAR  --&gt;  Application d'IA  --&gt;  Réponse
                  |                                              |
                  +--------- garde une trace (fichier) <---------+</div>
     </div>
     <div class="card">
-      <h3>Ce que la passerelle vérifie</h3>
-      <div class="schema">Chaque message  --&gt;  [ intact ? ]  --oui--&gt;  envoyé au modèle
+      <h3 data-i18n="help.checks">Ce que la passerelle vérifie</h3>
+      <div class="schema" data-i18n="help.checksSchema">Chaque message  --&gt;  [ intact ? ]  --oui--&gt;  envoyé au modèle
                             |
                             +--non--&gt;  écarté et signalé</div>
     </div>
 
     <div class="card">
-      <h3>Ce qu'elle fait</h3>
+      <h3 data-i18n="help.does">Ce qu'elle fait</h3>
       <ul>
-        <li>Elle filtre : elle n'envoie au modèle que ce qu'il faut.</li>
-        <li>Elle borne : la mémoire active fixe la quantité de texte lue d'un coup.</li>
-        <li>Elle vérifie : chaque souvenir retrouvé est contrôlé avant d'être utilisé.</li>
-        <li>Elle scelle : chaque échange est ajouté à la suite, et ne peut plus être modifié en silence.</li>
+        <li data-i18n="help.does1">Elle filtre : elle n'envoie au modèle que ce qu'il faut.</li>
+        <li data-i18n="help.does2">Elle borne : la mémoire active fixe la quantité de texte lue d'un coup.</li>
+        <li data-i18n="help.does3">Elle vérifie : chaque souvenir retrouvé est contrôlé avant d'être utilisé.</li>
+        <li data-i18n="help.does4">Elle scelle : chaque échange est ajouté à la suite, et ne peut plus être modifié en silence.</li>
       </ul>
     </div>
     <div class="card">
-      <h3>Ce qu'elle ne fait pas</h3>
+      <h3 data-i18n="help.doesnt">Ce qu'elle ne fait pas</h3>
       <ul>
-        <li>Elle ne change pas le modèle : c'est toujours lui qui répond.</li>
-        <li>Elle garantit que la mémoire n'a pas été altérée, pas que ce qu'elle contient est vrai.</li>
-        <li>Elle ne vous oblige pas à changer d'application : vous gardez la vôtre.</li>
+        <li data-i18n="help.doesnt1">Elle ne change pas le modèle : c'est toujours lui qui répond.</li>
+        <li data-i18n="help.doesnt2">Elle garantit que la mémoire n'a pas été altérée, pas que ce qu'elle contient est vrai.</li>
+        <li data-i18n="help.doesnt3">Elle ne vous oblige pas à changer d'application : vous gardez la vôtre.</li>
       </ul>
     </div>
     <div class="card">
-      <h3>Les trois coches</h3>
+      <h3 data-i18n="help.ticks">Les trois coches</h3>
       <ul>
-        <li><b>intact</b> : le fichier de mémoire n'a pas été modifié.</li>
-        <li><b>utile</b> : les passages retrouvés ont aidé la réponse (votre avis, avec le pouce).</li>
-        <li><b>à vous</b> : vous gardez vos conversations, vous les exportez quand vous voulez.</li>
+        <li data-i18n="help.tick1">intact : le fichier de mémoire n'a pas été modifié.</li>
+        <li data-i18n="help.tick2">utile : les passages retrouvés ont aidé la réponse (votre avis, avec le pouce).</li>
+        <li data-i18n="help.tick3">à vous : vous gardez vos conversations, vous les exportez quand vous voulez.</li>
       </ul>
     </div>
-    <p class="note">Aller plus loin : le fichier README.fr.md du dépôt décrit le format et les garanties en détail.</p>
+    <p class="note" data-i18n="help.more">Aller plus loin : le fichier README.fr.md du dépôt décrit le format et les garanties en détail.</p>
   </section>
 
   <section class="panel" id="tab-memory" hidden>
-    <h2>Mémoire</h2>
-    <p class="note">Votre mémoire tient dans un seul fichier <code>.mar</code> : vous pouvez le copier, l'envoyer, l'importer sur un autre appareil. Rien n'est écrasé à l'import.</p>
-    <div class="row"><button class="primary" id="mem-export">Exporter</button>
-      <label><input type="checkbox" id="mem-all"> Inclure tout mon historique (toutes les conversations)</label></div>
+    <h2 data-i18n="memory.title">Mémoire</h2>
+    <p class="note" data-i18n="memory.intro">Votre mémoire tient dans un seul fichier .mar : vous pouvez le copier, l'envoyer, l'importer sur un autre appareil. Rien n'est écrasé à l'import.</p>
+    <div class="row"><button class="primary" id="mem-export" data-i18n="memory.export">Exporter</button>
+      <label><input type="checkbox" id="mem-all"> <span data-i18n="memory.exportAll">Inclure tout mon historique (toutes les conversations)</span></label></div>
     <div id="mem-export-msg" class="note"></div>
-    <h2 style="margin-top:26px">Importer</h2>
-    <div class="drop" id="mem-drop">Glissez un fichier <code>.mar</code> ici, ou <button id="mem-import">Ouvrir…</button></div>
+    <h2 style="margin-top:26px" data-i18n="memory.importTitle">Importer</h2>
+    <div class="drop" id="mem-drop"><span data-i18n="memory.dropText">Glissez un fichier .mar ici, ou</span> <button id="mem-import" data-i18n="memory.open">Ouvrir…</button></div>
     <input type="file" id="mem-file" accept=".mar" hidden>
     <div id="mem-import-msg" style="margin-top:10px"></div>
-    <div class="note" id="mem-empty" hidden style="margin-top:18px">Aucune archive pour l'instant. Une conversation apparaîtra ici dès son premier échange.</div>
+    <div class="note" id="mem-empty" hidden style="margin-top:18px" data-i18n="memory.empty">Aucune archive pour l'instant. Une conversation apparaîtra ici dès son premier échange.</div>
 
     <section data-expert>
-      <h2 style="margin-top:26px">Journal détaillé (mode expert)</h2>
-      <p class="note">Pour chaque tour de la conversation ouverte : l'entrée réellement envoyée au modèle, sa réponse, l'empreinte du checkpoint et le modèle déclaré. La chaîne du journal est vérifiée à l'affichage. Elle prouve la cohérence de ces enregistrements, pas ce que le modèle a réellement traité.</p>
-      <div class="row"><button id="mem-turns">Voir les tours</button><button class="primary" id="mem-audit">Exporter l'audit</button><a id="mem-audit-dl" href="/api/memory/audit.zip" hidden>Télécharger memoire.audit.zip</a></div>
+      <h2 style="margin-top:26px" data-i18n="memory.expertTitle">Journal détaillé (mode expert)</h2>
+      <p class="note" data-i18n="memory.expertText">Pour chaque tour de la conversation ouverte : l'entrée réellement envoyée au modèle, sa réponse, l'empreinte du checkpoint et le modèle déclaré. La chaîne du journal est vérifiée à l'affichage. Elle prouve la cohérence de ces enregistrements, pas ce que le modèle a réellement traité.</p>
+      <div class="row"><button id="mem-turns" data-i18n="memory.showTurns">Voir les tours</button><button class="primary" id="mem-audit" data-i18n="memory.exportAudit">Exporter l'audit</button><a id="mem-audit-dl" href="/api/memory/audit.zip" hidden data-i18n="memory.downloadAudit">Télécharger memoire.audit.zip</a></div>
       <div id="mem-audit-msg" class="note"></div>
       <div id="mem-turns-list"></div>
     </section>
   </section>
 
   <section class="panel" id="tab-proxy" hidden>
-    <h2>Passerelle</h2>
-    <p class="note">Permet d'utiliser MAR avec d'autres applications (Cursor, Chatbox, etc.). Vos échanges passent par MAR et restent gardés.</p>
-    <div class="row"><span id="px-state"><span class="dot"></span>Inactive</span><button class="primary" id="px-toggle">Démarrer la passerelle</button></div>
-    <div class="row" id="px-urlrow" hidden><span class="url" id="px-url"></span><button id="px-copy">Copier</button></div>
+    <h2 data-i18n="px.title">Passerelle</h2>
+    <p class="note" data-i18n="px.intro">Permet d'utiliser MAR avec d'autres applications (Cursor, Chatbox, etc.). Vos échanges passent par MAR et restent gardés.</p>
+    <div class="row"><span id="px-state"><span class="dot"></span><span data-i18n="px.inactive">Inactive</span></span><button class="primary" id="px-toggle" data-i18n="px.start">Démarrer la passerelle</button></div>
+    <div class="row" id="px-urlrow" hidden><span class="url" id="px-url"></span><button id="px-copy" data-i18n="px.copy">Copier</button></div>
     <div class="note" id="px-info"></div>
     <div class="note" id="px-info-expert" data-expert></div>
   </section>
 
   <header class="chatpart">
-    <label>Modèle <select id="model"></select></label>
-    <span class="note">Mémoire active :</span>
+    <label><span data-i18n="chat.model">Modèle</span> <select id="model"></select></label>
+    <span class="note" data-i18n="chat.activeMemory">Mémoire active :</span>
     <span id="mem-active" class="row" style="margin:0"></span>
-    <label data-expert>Fenêtre <input type="range" id="win" min="0" max="6" step="1" value="1" style="vertical-align:middle;width:120px"> <b id="win-val">4000</b> mots</label>
-    <label title="MAR propose la mémoire active selon la question. Si vous la réglez à la main, c'est votre choix qui compte."><input type="checkbox" id="win-auto"> Choix automatique</label>
+    <label data-expert><span data-i18n="win.label">Fenêtre</span> <input type="range" id="win" min="0" max="6" step="1" value="1" style="vertical-align:middle;width:120px"> <b id="win-val">4000</b> <span data-i18n="win.words">mots</span></label>
+    <label data-i18n-title="win.autoTitle" title="MAR propose la mémoire active selon la question. Si vous la réglez à la main, c'est votre choix qui compte."><input type="checkbox" id="win-auto"> <span data-i18n="win.auto">Choix automatique</span></label>
     <span id="badge">—</span>
     <span class="note" id="chain"></span>
     <span style="flex:1"></span>
   </header>
   <div class="chatpart" id="win-warn" hidden style="padding:8px 16px;font-size:15px;color:var(--bad);border-bottom:1px solid var(--line)"></div>
   <div class="chatpart" id="verdict" hidden style="padding:10px 16px;font-size:15px;border-bottom:1px solid var(--line)"></div>
-  <div class="chatpart" id="log"><div class="note">Choisissez un modèle, écrivez, fermez la page, revenez : la conversation est relue depuis votre mémoire et revérifiée.</div></div>
+  <div class="chatpart" id="log"><div class="note" data-i18n="chat.intro">Choisissez un modèle, écrivez, fermez la page, revenez : la conversation est relue depuis votre mémoire et revérifiée.</div></div>
   <form id="form" class="chatpart">
-    <textarea id="input" placeholder="Votre message (Entrée pour envoyer, Maj+Entrée pour une ligne)" required></textarea>
-    <button class="primary" id="send">Envoyer</button>
+    <textarea id="input" data-i18n-placeholder="chat.placeholder" placeholder="Votre message (Entrée pour envoyer, Maj+Entrée pour une ligne)" required></textarea>
+    <button class="primary" id="send" data-i18n="chat.send">Envoyer</button>
   </form>
 </main>
 
 <dialog id="models-dlg">
-  <h2>Modèles</h2>
-  <div class="note">Téléversez un fichier <code>.gguf</code>. Il est vérifié avant d'être enregistré dans Ollama. Les modèles quantifiés pèsent quelques Go : gardez la page ouverte pendant l'envoi.</div>
+  <h2 data-i18n="models.title">Modèles</h2>
+  <div class="note" data-i18n="models.intro">Téléversez un fichier .gguf. Il est vérifié avant d'être enregistré dans Ollama. Les modèles quantifiés pèsent quelques Go : gardez la page ouverte pendant l'envoi.</div>
   <div class="row"><input type="file" id="file" accept=".gguf"></div>
-  <div class="row" data-expert><label>Empreinte SHA-256 attendue (facultatif) <input id="expected" size="40" placeholder="64 caractères hexadécimaux"></label></div>
-  <div class="row"><button class="primary" id="upload">Téléverser</button><button id="close-models">Fermer</button></div>
+  <div class="row" data-expert><label><span data-i18n="models.expectedLabel">Empreinte SHA-256 attendue (facultatif)</span> <input id="expected" size="40" data-i18n-placeholder="models.expectedPlaceholder" placeholder="64 caractères hexadécimaux"></label></div>
+  <div class="row"><button class="primary" id="upload" data-i18n="models.upload">Téléverser</button><button id="close-models" data-i18n="models.close">Fermer</button></div>
   <progress id="prog" value="0" max="1" hidden></progress>
   <div id="up-msg" class="note"></div>
-  <h2>Disponibles</h2>
+  <h2 data-i18n="models.available">Disponibles</h2>
   <div id="model-list" class="note"></div>
 </dialog>
 
-<dialog id="onb">
-  <h2 id="onb-title">Bienvenue dans MAR</h2>
-  <p id="onb-text" class="note"></p>
-  <div class="row"><button id="onb-prev">Précédent</button><span class="note" id="onb-step"></span><span style="flex:1"></span><button class="primary" id="onb-next">Suivant</button></div>
+<dialog id="settings-dlg">
+  <h2 data-i18n="settings.title">Réglages</h2>
+  <div class="row"><span class="note" data-i18n="settings.language">Langue</span></div>
+  <div class="row" id="lang-row">
+    <label><input type="radio" name="lang" value="fr"> <span data-i18n="settings.fr">Français</span></label>
+    <label><input type="radio" name="lang" value="en"> <span data-i18n="settings.en">English</span></label>
+  </div>
+  <div class="note" data-i18n="settings.languageHelp">Le choix est gardé dans ce navigateur. La page se recharge pour l'appliquer.</div>
+  <div class="row"><button id="close-settings" data-i18n="settings.close">Fermer</button></div>
 </dialog>
 
+<dialog id="onb">
+  <h2 id="onb-title" data-i18n="onb.title1">Bienvenue dans MAR</h2>
+  <p id="onb-text" class="note"></p>
+  <div class="row"><button id="onb-prev" data-i18n="onb.previous">Précédent</button><span class="note" id="onb-step"></span><span style="flex:1"></span><button class="primary" id="onb-next" data-i18n="onb.next">Suivant</button></div>
+</dialog>
+
+<script src="/i18n.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

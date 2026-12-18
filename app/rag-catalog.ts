@@ -84,6 +84,10 @@ export interface ResolvedRag {
   engine: 'classique' | 'personnalise' | 'none';
   /** Message expliquant un repli (choix indisponible). */
   note?: string;
+  /** Même repli, en données : l'interface le traduit à partir des identifiants de moteur. */
+  fallback?: { from: RagChoice; to: RagChoice };
+  /** Aucun moteur disponible (l'interface affiche son propre message). */
+  none?: boolean;
 }
 
 /**
@@ -96,9 +100,9 @@ export function resolveRag(choice: RagChoice, env: RagEnvironment): ResolvedRag 
     if (id !== 'classique' && id !== 'personnalise') continue;
     if (!DEFINITIONS[id].available(env)) continue;
     const engine = id === 'personnalise' ? 'personnalise' : 'classique';
-    return id === choice ? { engine } : { engine, note: `${DEFINITIONS[choice].label} n'est pas disponible : ${DEFINITIONS[id].label} est utilisé à la place.` };
+    return id === choice ? { engine } : { engine, note: `${DEFINITIONS[choice].label} n'est pas disponible : ${DEFINITIONS[id].label} est utilisé à la place.`, fallback: { from: choice, to: id } };
   }
-  return { engine: 'none', note: "Aucun moteur de recherche n'est disponible : seuls les derniers échanges sont envoyés." };
+  return { engine: 'none', note: "Aucun moteur de recherche n'est disponible : seuls les derniers échanges sont envoyés.", none: true };
 }
 
 export function ragLabel(choice: RagChoice): string {

@@ -196,6 +196,15 @@ Le plugin Node de Capawesome supporte iOS (via Swift Package Manager) : un porta
 
 `extension/` est une extension Manifest V3. Elle observe la dernière question et réponse de claude.ai, chatgpt.com et gemini.google.com une fois la réponse terminée, et scelle chaque échange dans une chaîne de hachages SHA-256 conservée dans le navigateur. Elle n'envoie rien, ne réécrit aucune requête et ne réduit ni les tokens ni les quotas. La chaîne n'est pas signée : elle montre qu'un journal n'a pas été modifié, pas qui l'a écrit. Ses sélecteurs de page ne sont pas vérifiés et elle n'a pas tourné dans un vrai navigateur. Vérifiez un export hors navigateur avec `node extension/tools/verify-journal.mjs <fichier>`. Détails et limites : [extension/README.md](extension/README.md).
 
+## Language / Langue
+
+L'application MAR (et l'app desktop, qui affiche la même page) existe en **français** et en **anglais**, et dans rien d'autre pour l'instant. Au premier lancement, elle suit la langue du navigateur : français si elle commence par `fr`, anglais sinon. Vous la changez dans **Réglages** (en bas de la barre latérale gauche, en mode débutant comme en mode expert). Le choix est gardé dans le navigateur, et la page se recharge pour l'appliquer.
+
+Portée, précisément :
+- Traduit : chaque texte de la page, les messages qu'elle affiche, la description des moteurs de recherche, et les erreurs signalées par le serveur. Le serveur envoie un `code` stable à côté de son message français, et la page traduit ce code.
+- Pas encore traduit : les messages issus des vérifications d'intégrité du SDK MAR (une chaîne altérée, par exemple) et les détails techniques qu'ils citent. L'application Android a sa propre interface, toujours en français seulement. Les autres fichiers de documentation restent tels quels.
+- L'API garde le champ `error` en français pour les appelants existants ; les nouveaux peuvent utiliser `code` et `kind`.
+
 ## Limites honnêtes
 
 * **L'extension navigateur n'a pas tourné dans un vrai navigateur.** Ses sélecteurs de page sont non vérifiés (`extension/adapters.js`), et le journal scellé est stocké en clair dans le profil du navigateur. Sa logique et ses garde-fous ne sont testés que sous Node.

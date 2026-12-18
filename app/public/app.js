@@ -1,9 +1,14 @@
 const $ = (id) => document.getElementById(id);
 const H = { 'x-mar-app': '1' };
+const i18n = window.MARi18n;
+const t = i18n.t;
+const plural = (n, word) => i18n.plural(n, word);
 let session = null, busy = false, mode = 'debutant', settings = null;
 const newId = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const plural = (n, one, many) => n + ' ' + (n > 1 ? (many || one + 's') : one);
-const fmt = (n) => Number(n || 0).toLocaleString('fr-FR');
+const fmt = (n) => Number(n || 0).toLocaleString(i18n.locale());
+
+// Traduction de la page dès le chargement : chaque texte fixe passe par le dictionnaire (data-i18n).
+i18n.applyStatic(document);
 
 /** Texte réservé au mode expert : marqué data-expert, caché en mode débutant. */
 function expertSpan(text) { const s = document.createElement('span'); s.dataset.expert = ''; s.textContent = text; return s; }
@@ -11,7 +16,7 @@ function expertSpan(text) { const s = document.createElement('span'); s.dataset.
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { ...H, ...(opts.headers || {}) } });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || ('Erreur ' + r.status));
+  if (!r.ok) throw new Error(i18n.messageOf(data, t('common.error', { status: r.status })));
   return data;
 }
 const putSettings = (patch) => api('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) });
@@ -20,16 +25,26 @@ const putSettings = (patch) => api('/api/settings', { method: 'PUT', headers: { 
 function applyMode(m) {
   mode = m === 'expert' ? 'expert' : 'debutant';
   document.body.dataset.mode = mode;
-  $('mode').textContent = mode === 'expert' ? 'Mode : expert' : 'Mode : débutant';
+  $('mode').textContent = t(mode === 'expert' ? 'side.modeExpert' : 'side.modeBeginner');
 }
 $('mode').onclick = async () => {
   try { settings = await putSettings({ mode: mode === 'expert' ? 'debutant' : 'expert' }); applyMode(settings.mode); renderRag(); refreshProxy(); refreshStats(); }
   catch (e) { $('rag-note').textContent = e.message; }
 };
 
+// --- Réglages : langue ---------------------------------------------------------------------------------------------------
+$('open-settings').onclick = () => {
+  document.querySelectorAll('input[name="lang"]').forEach((r) => { r.checked = r.value === i18n.lang(); });
+  $('settings-dlg').showModal();
+};
+$('close-settings').onclick = () => $('settings-dlg').close();
+document.querySelectorAll('input[name="lang"]').forEach((r) => {
+  r.onchange = () => { if (i18n.setLang(r.value)) location.reload(); }; // la page se recharge : tout est rendu dans la nouvelle langue
+});
+
 // --- Mémoire active (fenêtre) ----------------------------------------------------------------------------------------
 const WINDOWS = [2000, 4000, 8000, 16000, 32000, 64000, 128000];
-const MEM_ACTIVE = [['Éco', 2000], ['Équilibré', 4000], ['Profond', 16000], ['Max', 32000]];
+const MEM_ACTIVE = [['mem.buttonEco', 2000], ['mem.buttonBalanced', 4000], ['mem.buttonDeep', 16000], ['mem.buttonMax', 32000]];
 const winSize = () => WINDOWS[Number($('win').value)];
 async function updateWindow() {
   $('win-val').textContent = winSize(); const box = $('win-warn');
@@ -47,9 +62,9 @@ function setWindow(size) {
 function buildMemActive() {
   for (const host of [$('mem-active'), $('home-mem-active')]) {
     host.textContent = '';
-    for (const [label, size] of MEM_ACTIVE) {
+    for (const [key, size] of MEM_ACTIVE) {
       const b = document.createElement('button'); b.className = 'mem-btn'; b.dataset.size = String(size);
-      b.textContent = label + ' · ' + fmt(size) + ' mots'; b.onclick = () => setWindow(size); host.append(b);
+      b.textContent = t(key) + ' ' + t('mem.words', { n: fmt(size) }); b.onclick = () => setWindow(size); host.append(b);
     }
   }
 }
@@ -67,7 +82,7 @@ function setBadge(state, text) { const b = $('badge'); b.className = state; b.te
 async function refreshStatus() {
   try {
     const s = await api('/api/status');
-    $('engine-state').textContent = s.ollama ? 'Moteur de réponses prêt' + (s.regulated ? ' · mode régulé' : '') : 'Le moteur de réponses ne répond pas : vérifiez qu’il est lancé.';
+    $('engine-state').textContent = s.ollama ? t('engine.ready') + (s.regulated ? t('engine.regulated') : '') : t('engine.down');
   } catch (e) { $('engine-state').textContent = e.message; }
 }
 async function refreshModels() {
@@ -75,12 +90,12 @@ async function refreshModels() {
   const m = await api('/api/models');
   for (const x of m.engine) { const o = document.createElement('option'); o.value = o.textContent = x.name; sel.appendChild(o); }
   if (keep) sel.value = keep;
-  if (!m.engine.length) { const o = document.createElement('option'); o.textContent = m.error || 'aucun modèle'; o.value = ''; sel.appendChild(o); }
+  if (!m.engine.length) { const o = document.createElement('option'); o.textContent = i18n.messageOf(m, t('models.noneSelect')); o.value = ''; sel.appendChild(o); }
   const list = $('model-list'); list.textContent = '';
-  const add = (t, extra) => { const p = document.createElement('div'); p.textContent = t; if (extra) p.append(expertSpan(extra)); list.appendChild(p); };
-  m.engine.forEach((x) => add('Moteur · ' + x.name));
-  m.uploaded.forEach((u) => add('Téléversé · ' + u.file + ' · ' + (u.bytes / 2 ** 30).toFixed(2) + ' Go', ' · sha256 ' + u.sha256.slice(0, 12) + '…'));
-  if (!m.engine.length && !m.uploaded.length) add(m.error || 'Aucun modèle pour l’instant.');
+  const add = (text, extra) => { const p = document.createElement('div'); p.textContent = text; if (extra) p.append(expertSpan(extra)); list.appendChild(p); };
+  m.engine.forEach((x) => add(t('models.engine', { name: x.name })));
+  m.uploaded.forEach((u) => add(t('models.uploaded', { file: u.file, size: (u.bytes / 2 ** 30).toFixed(2) }), ' · sha256 ' + u.sha256.slice(0, 12) + '…'));
+  if (!m.engine.length && !m.uploaded.length) add(i18n.messageOf(m, t('models.none')));
 }
 async function refreshSessions() {
   const { sessions } = await api('/api/sessions'); const box = $('sessions'); box.textContent = '';
@@ -92,13 +107,13 @@ async function refreshSessions() {
 async function openSession(id) {
   session = id; $('log').textContent = ''; setBadge('', '…'); showTab('chat');
   const r = await api('/api/sessions/' + encodeURIComponent(id));
-  if (!r.verified) { setBadge('bad', 'altérée'); bubble('assistant', 'Cette conversation ne passe plus la vérification. Rien n’a été modifié par MAR.', null); return refreshSessions(); }
+  if (!r.verified) { setBadge('bad', t('badge.bad')); bubble('assistant', t('chat.altered'), null); return refreshSessions(); }
   r.messages.forEach((m) => bubble(m.role, m.content));
-  setBadge('ok', r.head ? 'vérifiée' : 'nouvelle');
-  $('chain').textContent = r.head ? 'profondeur ' + r.head.depth : '';
+  setBadge('ok', r.head ? t('badge.ok') : t('badge.new'));
+  $('chain').textContent = r.head ? t('chat.depth', { n: r.head.depth }) : '';
   refreshSessions();
 }
-$('new').onclick = () => { session = newId(); showTab('chat'); $('log').textContent = ''; setBadge('', 'nouvelle'); $('chain').textContent = ''; refreshSessions(); $('input').focus(); };
+$('new').onclick = () => { session = newId(); showTab('chat'); $('log').textContent = ''; setBadge('', t('badge.new')); $('chain').textContent = ''; refreshSessions(); $('input').focus(); };
 
 // --- Retours 👍 / 👎 et statistiques « En chiffres » ----------------------------------------------------------------
 async function vote(tourId, v) {
@@ -110,7 +125,7 @@ function voteButtons(tourId, current) {
   const row = document.createElement('span'); row.className = 'row'; row.style.margin = '0';
   for (const [v, label] of [['up', '👍'], ['down', '👎']]) {
     const b = document.createElement('button'); b.className = 'vote' + (current === v ? ' on' : ''); b.textContent = label;
-    b.title = v === 'up' ? 'Utile' : 'Pas utile'; b.onclick = () => vote(tourId, v); row.append(b);
+    b.title = v === 'up' ? t('vote.up') : t('vote.down'); b.onclick = () => vote(tourId, v); row.append(b);
   }
   return row;
 }
@@ -118,30 +133,30 @@ async function refreshStats() {
   const range = $('stats-range').value;
   try {
     const s = await api('/api/stats?range=' + range);
-    const label = { today: 'Aujourd’hui', week: '7 derniers jours', month: '30 derniers jours', all: 'Au total' }[range];
-    $('stats-headline').textContent = label + ' : ≈ ' + fmt(s.savedWords) + ' mots économisés · ' + plural(s.verifications.ok, 'vérification réussie', 'vérifications réussies');
+    const label = t({ today: 'range.labelToday', week: 'range.labelWeek', month: 'range.labelMonth', all: 'range.labelAll' }[range]);
+    $('stats-headline').textContent = t('stats.headline', { label, words: fmt(s.savedWords), checks: plural(s.verifications.ok, 'check') });
     const without = s.comparison.withoutMemoryWords, withMem = s.comparison.withMemoryWords;
     $('bar-without').firstElementChild.style.width = without > 0 ? '100%' : '0%';
     $('bar-with').firstElementChild.style.width = without > 0 ? Math.round((withMem / without) * 100) + '%' : '0%';
     const pct = Math.round(s.comparison.savedRatio * 100);
-    let text = 'Sans mémoire : ≈ ' + fmt(without) + ' mots · avec mémoire : ≈ ' + fmt(withMem) + ' mots · économie : ' + pct + ' %';
-    if (s.feedback.positiveRatio !== null) text += ' · ' + Math.round(s.feedback.positiveRatio * 100) + ' % de retours positifs (vos votes)';
-    if (s.incomplete > 0) text += ' · ' + plural(s.incomplete, 'échange non mesuré', 'échanges non mesurés') + ' (le moteur n’a pas renvoyé ses compteurs)';
+    let text = t('stats.compare', { without: fmt(without), withMem: fmt(withMem), pct });
+    if (s.feedback.positiveRatio !== null) text += t('stats.positive', { pct: Math.round(s.feedback.positiveRatio * 100) });
+    if (s.incomplete > 0) text += t('stats.incomplete', { count: plural(s.incomplete, 'unmeasured') });
     $('stats-compare').textContent = text;
-    $('stats-expert').textContent = 'Détail : ' + JSON.stringify(s.raw || {});
+    $('stats-expert').textContent = t('stats.detail', { json: JSON.stringify(s.raw || {}) });
   } catch (e) { $('stats-compare').textContent = e.message; }
 }
 async function refreshTours() {
   const box = $('home-tours'); box.textContent = '';
   try {
     const { tours } = await api('/api/stats/tours?range=all&limit=8');
-    if (!tours.length) { box.textContent = 'Aucun échange pour l’instant.'; return; }
-    for (const t of tours) {
+    if (!tours.length) { box.textContent = t('home.none'); return; }
+    for (const tour of tours) {
       const row = document.createElement('div'); row.className = 'tour';
-      const when = document.createElement('span'); when.textContent = new Date(t.time).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
-      const words = document.createElement('span'); words.textContent = t.savedWords === null ? 'économie non mesurée' : '≈ ' + fmt(t.savedWords) + ' mots économisés';
-      const checks = document.createElement('span'); checks.textContent = plural(t.verifications.ok, 'vérification réussie', 'vérifications réussies');
-      row.append(when, words, checks, voteButtons(t.id, t.feedback));
+      const when = document.createElement('span'); when.textContent = new Date(tour.time).toLocaleString(i18n.locale(), { dateStyle: 'short', timeStyle: 'short' });
+      const words = document.createElement('span'); words.textContent = tour.savedWords === null ? t('tour.unmeasured') : t('tour.saved', { words: fmt(tour.savedWords) });
+      const checks = document.createElement('span'); checks.textContent = plural(tour.verifications.ok, 'check');
+      row.append(when, words, checks, voteButtons(tour.id, tour.feedback));
       box.append(row);
     }
   } catch (e) { box.textContent = e.message; }
@@ -151,32 +166,32 @@ async function refreshTours() {
 $('form').onsubmit = async (e) => {
   e.preventDefault(); if (busy) return;
   const text = $('input').value.trim(); const model = $('model').value;
-  if (!text) return; if (!model) return bubble('assistant', 'Aucun modèle sélectionné : ouvrez « Modèles ».');
+  if (!text) return; if (!model) return bubble('assistant', t('chat.noModel'));
   if (!session) session = newId();
   busy = true; $('send').disabled = true; $('input').value = '';
-  bubble('user', text); const wait = bubble('assistant', 'Le modèle réfléchit… (le premier message peut prendre plusieurs secondes, le temps de charger le modèle)');
+  bubble('user', text); const wait = bubble('assistant', t('chat.thinking'));
   try {
-    const t = await api('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify($('win-auto').checked ? { session, model, message: text, auto: true } : { session, model, message: text, windowSize: winSize() }) });
-    wait.textContent = t.text;
+    const reply = await api('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify($('win-auto').checked ? { session, model, message: text, auto: true } : { session, model, message: text, windowSize: winSize() }) });
+    wait.textContent = reply.text;
     const m = document.createElement('div'); m.className = 'meta';
-    m.append((t.saved ? 'Enregistrée et vérifiée' : 'Réponse non enregistrée sur le disque') + ' · ', voteButtons(t.hash, null));
-    m.append(expertSpan(' · checkpoint ' + t.depth + ' · ' + t.hash.slice(0, 12) + '… · contexte ' + t.contextMessages + '/' + t.totalMessages + ' msg · prefill ' + (t.promptTokens ?? '?') + ' tok'));
-    wait.appendChild(m); setBadge(t.saved ? 'ok' : 'bad', t.saved ? 'vérifiée' : 'non enregistrée');
-    $('chain').textContent = 'profondeur ' + t.depth;
+    m.append((reply.saved ? t('chat.saved') : t('chat.notSaved')) + ' · ', voteButtons(reply.hash, null));
+    m.append(expertSpan(t('chat.expertMeta', { depth: reply.depth, hash: reply.hash.slice(0, 12), ctx: reply.contextMessages, total: reply.totalMessages, tokens: reply.promptTokens ?? '?' })));
+    wait.appendChild(m); setBadge(reply.saved ? 'ok' : 'bad', reply.saved ? t('badge.ok') : t('badge.unsaved'));
+    $('chain').textContent = t('chat.depth', { n: reply.depth });
     refreshSessions(); refreshStats(); refreshTours();
-  } catch (err) { wait.textContent = 'Échec : ' + err.message + ' Rien n’a été enregistré pour ce message.'; wait.classList.add('err'); }
+  } catch (err) { wait.textContent = t('chat.failed', { msg: err.message }); wait.classList.add('err'); }
   finally { busy = false; $('send').disabled = false; $('input').focus(); }
 };
 $('input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); } });
 
 // --- Onglets ---------------------------------------------------------------------------------------------------------
-function showTab(t) {
-  document.querySelector('main').dataset.tab = t;
-  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x.dataset.tab === t));
-  $('tab-home').hidden = t !== 'home'; $('tab-memory').hidden = t !== 'memory'; $('tab-proxy').hidden = t !== 'proxy'; $('tab-help').hidden = t !== 'help';
-  if (t === 'home') { refreshStats(); refreshTours(); refreshMemory().catch(() => {}); }
-  if (t === 'memory') refreshMemory().catch(() => {});
-  if (t === 'proxy') refreshProxy();
+function showTab(tab) {
+  document.querySelector('main').dataset.tab = tab;
+  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x.dataset.tab === tab));
+  $('tab-home').hidden = tab !== 'home'; $('tab-memory').hidden = tab !== 'memory'; $('tab-proxy').hidden = tab !== 'proxy'; $('tab-help').hidden = tab !== 'help';
+  if (tab === 'home') { refreshStats(); refreshTours(); refreshMemory().catch(() => {}); }
+  if (tab === 'memory') refreshMemory().catch(() => {});
+  if (tab === 'proxy') refreshProxy();
 }
 document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => showTab(b.dataset.tab));
 $('stats-range').onchange = () => refreshStats();
@@ -188,11 +203,11 @@ async function refreshMemory() {
   const pill = $('home-mem');
   const { sessions } = await api('/api/sessions');
   $('mem-empty').hidden = sessions.length > 0;
-  if (!sessions.length) { pill.className = 'pill'; pill.textContent = '○ Aucune archive'; return; }
+  if (!sessions.length) { pill.className = 'pill'; pill.textContent = t('mem.pillNone'); return; }
   let bad = 0;
   for (const s of sessions) { const r = await api('/api/sessions/' + encodeURIComponent(s.id)).catch(() => ({ verified: false })); if (!r.verified) bad++; }
   pill.className = 'pill ' + (bad ? 'bad' : 'ok');
-  pill.textContent = bad ? '✗ Altérée : une conversation ne passe plus la vérification' : '✓ Vérifiée : ' + plural(sessions.length, 'conversation');
+  pill.textContent = bad ? t('mem.pillBad') : t('mem.pillOk', { n: plural(sessions.length, 'conv') });
 }
 async function saveFile(blob, name, handle) {
   if (handle) { const w = await handle.createWritable(); await w.write(blob); await w.close(); return; }
@@ -201,7 +216,7 @@ async function saveFile(blob, name, handle) {
 $('mem-export').onclick = async () => {
   const msg = $('mem-export-msg'); msg.className = 'note'; msg.textContent = '';
   const all = $('mem-all').checked;
-  if (!all && !session) { msg.textContent = 'Ouvrez une conversation, ou cochez « Inclure tout mon historique ».'; return; }
+  if (!all && !session) { msg.textContent = t('memory.exportNeedSession'); return; }
   const name = 'assistant-' + new Date().toISOString().slice(0, 10) + '.mar'; let handle = null;
   if (window.showSaveFilePicker) { // fenêtre « Enregistrer sous… » du système (appelée en premier : elle exige un clic récent)
     try { handle = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Fichier MAR', accept: { 'application/octet-stream': ['.mar'] } }] }); }
@@ -210,24 +225,26 @@ $('mem-export').onclick = async () => {
   try {
     const q = all ? 'all=1' : 'session=' + encodeURIComponent(session);
     const scan = await api('/api/memory/scan?' + q);
-    if (all && !confirm("J'ai trouvé " + plural(scan.sessions, 'conversation') + ' (' + plural(scan.messages, 'message') + ' au total). Tout inclure dans le fichier ?')) return;
+    if (all && !confirm(t('memory.exportFound', { sessions: plural(scan.sessions, 'conv'), messages: plural(scan.messages, 'msg') }))) return;
     let media = 0;
-    if (scan.media > 0) media = confirm("J'ai trouvé " + plural(scan.media, scan.images === scan.media ? 'image' : 'média') + '. Les inclure dans le fichier (plus lourd) ?\nOK : les inclure.  Annuler : ne garder que leur empreinte (plus léger).') ? 1 : 0;
+    if (scan.media > 0) media = confirm(t('memory.mediaFound', { media: plural(scan.media, scan.images === scan.media ? 'image' : 'media') })) ? 1 : 0;
     const r = await fetch('/api/memory/export?' + q + '&media=' + media, { headers: H });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Erreur ' + r.status);
+    if (!r.ok) throw new Error(i18n.messageOf(await r.json().catch(() => ({})), t('common.error', { status: r.status })));
     await saveFile(await r.blob(), name, handle);
-    msg.className = 'note'; msg.style.color = 'var(--ok)'; msg.textContent = '✓ Fichier enregistré : ' + plural(scan.sessions, 'conversation') + ', ' + plural(scan.messages, 'message') + '.';
+    msg.className = 'note'; msg.style.color = 'var(--ok)'; msg.textContent = t('memory.exportSaved', { sessions: plural(scan.sessions, 'conv'), messages: plural(scan.messages, 'msg') });
   } catch (e) { msg.style.color = 'var(--bad)'; msg.textContent = '✗ ' + e.message; }
 };
 async function importMar(file) {
-  const box = $('mem-import-msg'); box.style.color = ''; box.textContent = 'Vérification de ' + file.name + '…';
+  const box = $('mem-import-msg'); box.style.color = ''; box.textContent = t('memory.importChecking', { file: file.name });
   const post = async (conflict) => { const r = await fetch('/api/memory/import?onConflict=' + conflict, { method: 'POST', headers: { ...H, 'content-type': 'application/octet-stream' }, body: file }); return { status: r.status, data: await r.json().catch(() => ({})) }; };
   try {
     let r = await post('abort');
-    if (r.status === 409 && r.data.conflict && confirm(r.data.error.replace(/ \(aucune.*$/, '') + '\n\nGarder ma version locale de cette conversation et importer le reste ?')) r = await post('keep');
-    if (r.status !== 200) { box.style.color = 'var(--bad)'; box.textContent = '✗ ' + (r.data.error || 'import refusé'); return; }
+    if (r.status === 409 && r.data.conflict && confirm(t('memory.keepLocal'))) r = await post('keep');
+    if (r.status !== 200) { box.style.color = 'var(--bad)'; box.textContent = '✗ ' + i18n.messageOf(r.data, t('memory.importRefused')); return; }
     const d = r.data; box.style.color = 'var(--ok)';
-    box.textContent = '✓ Vérifiée · ' + plural(d.imported, 'conversation importée', 'conversations importées') + ' (' + plural(d.messagesAdded, 'message ajouté', 'messages ajoutés') + ').' + (d.kept ? ' ' + plural(d.kept, 'conversation locale conservée', 'conversations locales conservées') + '.' : '') + (d.missingMedia ? ' ' + plural(d.missingMedia, 'média manquant', 'médias manquants') + '.' : '');
+    box.textContent = t('memory.importOk', { imported: plural(d.imported, 'imported'), added: plural(d.messagesAdded, 'added') })
+      + (d.kept ? t('memory.importKept', { kept: plural(d.kept, 'kept') }) : '')
+      + (d.missingMedia ? t('memory.importMissing', { missing: plural(d.missingMedia, 'missing') }) : '');
     refreshSessions(); refreshMemory().catch(() => {});
   } catch (e) { box.style.color = 'var(--bad)'; box.textContent = '✗ ' + e.message; }
 }
@@ -240,8 +257,8 @@ drop.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f)
 
 // --- Passerelle ----------------------------------------------------------------------------------------------------------
 function paintProxy(p, ids) {
-  $(ids.state).innerHTML = '<span class="dot' + (p.active ? ' on' : '') + '"></span>' + (p.active ? 'Active' : 'Inactive');
-  $(ids.toggle).textContent = p.active ? 'Arrêter la passerelle' : 'Démarrer la passerelle';
+  $(ids.state).innerHTML = '<span class="dot' + (p.active ? ' on' : '') + '"></span>' + (p.active ? t('px.active') : t('px.inactive'));
+  $(ids.toggle).textContent = p.active ? t('px.stop') : t('px.start');
   $(ids.urlrow).hidden = !p.active; $(ids.url).textContent = p.url || '';
 }
 const PX = { state: 'px-state', toggle: 'px-toggle', urlrow: 'px-urlrow', url: 'px-url' };
@@ -250,8 +267,8 @@ async function refreshProxy() {
   try {
     const p = await api('/api/proxy');
     paintProxy(p, PX); paintProxy(p, PX_HOME);
-    $('px-info').textContent = p.active ? 'Dans votre application, choisissez « OpenAI compatible » et collez l’adresse ci-dessus (la clé peut être quelconque).' : '';
-    $('px-info-expert').textContent = 'API cible : ' + p.upstream + (p.keyConfigured ? ' (clé lue dans l’environnement)' : '') + ' · mémoire active ' + p.windowSize + ' tokens.';
+    $('px-info').textContent = p.active ? t('px.info') : '';
+    $('px-info-expert').textContent = t('px.upstream', { upstream: p.upstream, key: p.keyConfigured ? t('px.keyRead') : '', window: p.windowSize });
   } catch (e) { $('px-info').textContent = e.message; }
 }
 async function togglePx() {
@@ -262,36 +279,44 @@ async function togglePx() {
 }
 $('px-toggle').onclick = togglePx; $('home-px-toggle').onclick = togglePx;
 async function copyUrl(from, btn) {
-  const t = $(from).textContent;
-  try { await navigator.clipboard.writeText(t); } catch (e) { const r = document.createRange(); r.selectNodeContents($(from)); getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand('copy'); }
-  btn.textContent = 'Copié ✓'; setTimeout(() => (btn.textContent = 'Copier'), 1500);
+  const text = $(from).textContent;
+  try { await navigator.clipboard.writeText(text); } catch (e) { const r = document.createRange(); r.selectNodeContents($(from)); getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand('copy'); }
+  btn.textContent = t('px.copied'); setTimeout(() => (btn.textContent = t('px.copy')), 1500);
 }
 $('px-copy').onclick = function () { copyUrl('px-url', this); };
 $('home-px-copy').onclick = function () { copyUrl('home-px-url', this); };
 
 // --- Paramètres de recherche (moteurs) ------------------------------------------------------------------------------------
+/** Note affichée sous les moteurs : repli ou aucun moteur, tous deux traduits à partir des identifiants. */
+function ragNoteText(s) {
+  const st = s.ragState || {};
+  if (st.fallback) return t('rag.fallback', { from: t('rag.' + st.fallback.from + '.label'), to: t('rag.' + st.fallback.to + '.label') });
+  if (st.none) return t('rag.none');
+  return '';
+}
 function renderRag() {
   const box = $('rag-options'); box.textContent = '';
   for (const o of settings.options) {
     const row = document.createElement('div'); row.className = 'row';
     const r = document.createElement('input'); r.type = 'radio'; r.name = 'rag'; r.value = o.id; r.checked = o.id === settings.rag; r.disabled = !o.available;
     r.onchange = async () => {
-      try { settings = await putSettings({ rag: o.id }); $('rag-note').textContent = settings.ragNote || ''; renderRag(); }
+      try { settings = await putSettings({ rag: o.id }); $('rag-note').textContent = ragNoteText(settings); renderRag(); }
       catch (e) { $('rag-note').textContent = e.message; r.checked = false; renderRag(); }
     };
-    const label = document.createElement('label'); label.append(r, ' ' + o.label + ' — ' + o.help);
+    const label = document.createElement('label'); label.append(r, ' ' + t('rag.' + o.id + '.label') + ' — ' + t('rag.' + o.id + '.help'));
     row.append(label);
-    if (!o.available && o.unavailableReason) { const why = document.createElement('div'); why.className = 'note'; why.style.width = '100%'; why.textContent = o.unavailableReason; row.append(why); }
+    if (!o.available) { const why = document.createElement('div'); why.className = 'note'; why.style.width = '100%'; why.textContent = t('rag.' + o.id + '.unavailable'); row.append(why); }
     if (o.id === 'personnalise' && mode !== 'expert') {
-      const link = document.createElement('a'); link.href = '#'; link.className = 'note'; link.textContent = 'Configurer un moteur avancé';
+      const link = document.createElement('a'); link.href = '#'; link.className = 'note'; link.textContent = t('rag.configureAdvanced');
       link.onclick = async (e) => { e.preventDefault(); try { settings = await putSettings({ mode: 'expert' }); applyMode('expert'); renderRag(); refreshProxy(); } catch (err) { $('rag-note').textContent = err.message; } };
       row.append(link);
     }
-    if (o.engine) row.append(expertSpan(' · ' + o.engine + (o.expertNote ? ' — ' + o.expertNote : '')));
+    if (o.engine) row.append(expertSpan(t('rag.expertEngine', { engine: o.engine, note: o.id ? ' — ' + t('rag.' + o.id + '.expert') : '' })));
     box.append(row);
   }
-  $('rag-note').textContent = settings.ragNote || '';
-  $('rag-expert').textContent = 'Moteur utilisé : ' + settings.engine + (settings.ragError ? ' · ' + settings.ragError : '');
+  $('rag-note').textContent = ragNoteText(settings);
+  const err = settings.ragErrorKind ? i18n.messageOf({ kind: settings.ragErrorKind, params: { dir: ' (' + settings.ragErrorDir + ')' } }, settings.ragError || '') : '';
+  $('rag-expert').textContent = t('rag.used', { engine: settings.engine }) + (err ? ' · ' + err : '');
 }
 
 // --- Modèles ---------------------------------------------------------------------------------------------------------------
@@ -299,63 +324,63 @@ $('open-models').onclick = () => { $('models-dlg').showModal(); refreshModels();
 $('close-models').onclick = () => $('models-dlg').close();
 $('upload').onclick = () => {
   const f = $('file').files[0]; const msg = $('up-msg'); msg.className = 'note';
-  if (!f) { msg.textContent = 'Choisissez un fichier .gguf.'; return; }
+  if (!f) { msg.textContent = t('models.pickFile'); return; }
   const q = new URLSearchParams({ name: f.name }); const exp = $('expected').value.trim(); if (exp) q.set('sha256', exp);
   const xhr = new XMLHttpRequest(); xhr.open('POST', '/api/models/upload?' + q); xhr.setRequestHeader('x-mar-app', '1');
   const prog = $('prog'); prog.hidden = false; prog.value = 0; $('upload').disabled = true;
   xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) { prog.max = ev.total; prog.value = ev.loaded; msg.textContent = (ev.loaded / 2 ** 30).toFixed(2) + ' / ' + (ev.total / 2 ** 30).toFixed(2) + ' Go'; } };
   xhr.onload = async () => {
     $('upload').disabled = false; const d = JSON.parse(xhr.responseText || '{}');
-    if (xhr.status !== 201) { msg.className = 'err'; msg.textContent = 'Refusé : ' + (d.error || xhr.status); return; }
-    msg.textContent = 'Reçu et vérifié. Enregistrement dans le moteur…';
-    try { const r = await api('/api/models/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file: d.file }) }); msg.textContent = 'Modèle prêt : ' + r.model; await refreshModels(); }
-    catch (err) { msg.className = 'err'; msg.textContent = 'Fichier gardé, mais le moteur a refusé : ' + err.message; }
+    if (xhr.status !== 201) { msg.className = 'err'; msg.textContent = t('models.refused', { msg: i18n.messageOf(d, String(xhr.status)) }); return; }
+    msg.textContent = t('models.received');
+    try { const r = await api('/api/models/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file: d.file }) }); msg.textContent = t('models.ready', { model: r.model }); await refreshModels(); }
+    catch (err) { msg.className = 'err'; msg.textContent = t('models.keptButRefused', { msg: err.message }); }
   };
-  xhr.onerror = () => { $('upload').disabled = false; msg.className = 'err'; msg.textContent = 'Connexion interrompue : relancez le téléversement.'; };
+  xhr.onerror = () => { $('upload').disabled = false; msg.className = 'err'; msg.textContent = t('models.connectionLost'); };
   xhr.send(f);
 };
 
 // --- Journal détaillé (expert) -------------------------------------------------------------------------------------------
 $('mem-turns').onclick = async () => {
   const box = $('mem-turns-list'); box.replaceChildren();
-  if (!session) { box.textContent = 'Ouvrez d\'abord une conversation.'; return; }
+  if (!session) { box.textContent = t('memory.turnsOpenFirst'); return; }
   try {
     const r = await api('/api/memory/turns?session=' + encodeURIComponent(session));
     const head = document.createElement('div'); head.className = 'note'; head.style.color = r.ok ? 'var(--ok)' : 'var(--bad)';
-    head.textContent = r.ok ? '✓ Journal intact : ' + plural(r.turns.length, 'tour') : '✗ Journal altéré : ' + r.error; box.append(head);
-    for (const t of r.turns) {
+    head.textContent = r.ok ? t('memory.turnsOk', { n: plural(r.turns.length, 'turn') }) : t('memory.turnsBad', { error: i18n.messageOf(r, '') }); box.append(head);
+    for (const turn of r.turns) {
       const d = document.createElement('details'); d.style.margin = '8px 0';
-      const sm = document.createElement('summary'); sm.textContent = '#' + t.seq + ' · ' + (t.model || 'modèle non déclaré') + ' · ' + t.question.slice(0, 70); d.append(sm);
+      const sm = document.createElement('summary'); sm.textContent = '#' + turn.seq + ' · ' + (turn.model || t('memory.noModel')) + ' · ' + turn.question.slice(0, 70); d.append(sm);
       const mk = (label, text) => { const p = document.createElement('pre'); p.style.whiteSpace = 'pre-wrap'; p.textContent = label + '\n' + text; d.append(p); };
-      mk('Entrée envoyée au modèle (fenêtre ' + t.windowSize + ') :', t.sent.map((m) => '[' + m.role + '] ' + m.content).join('\n\n'));
-      mk('Réponse :', t.answer);
-      mk('Vérification (expert) :', 'checkpoint ' + (t.checkpoint || 'non scellé') + '\nentrée ' + t.inputHash + '\nsortie ' + t.outputHash);
+      mk(t('memory.inputSent', { window: turn.windowSize }), turn.sent.map((m) => '[' + m.role + '] ' + m.content).join('\n\n'));
+      mk(t('memory.answer'), turn.answer);
+      mk(t('memory.verification'), t('memory.checkpointLine', { cp: turn.checkpoint || t('memory.checkpointNotSealed'), input: turn.inputHash, output: turn.outputHash }));
       box.append(d);
     }
   } catch (e) { box.textContent = '✗ ' + e.message; }
 };
 $('mem-audit').onclick = async () => {
-  const msg = $('mem-audit-msg'); msg.style.color = ''; msg.textContent = 'Génération…';
+  const msg = $('mem-audit-msg'); msg.style.color = ''; msg.textContent = t('memory.auditGenerating');
   try {
     const r = await api('/api/memory/audit', { method: 'POST' });
     msg.style.color = r.ok ? 'var(--ok)' : 'var(--bad)';
-    msg.textContent = (r.ok ? '✓ Audit généré et revérifié : ' : '✗ ') + (r.ok ? plural(r.turns, 'tour') + ', dont ' + r.journaled + ' avec entrée journalisée. Dossier : ' + r.auditDir : r.error);
+    msg.textContent = r.ok ? t('memory.auditOk', { turns: plural(r.turns, 'turn'), journaled: r.journaled, dir: r.auditDir }) : '✗ ' + i18n.messageOf(r, '');
     $('mem-audit-dl').hidden = !r.ok;
   } catch (e) { msg.style.color = 'var(--bad)'; msg.textContent = '✗ ' + e.message; }
 };
 
 // --- Premier lancement : trois écrans, mémorisés ---------------------------------------------------------------------
 const ONB = [
-  ['Bienvenue dans MAR', 'MAR garde vos conversations dans un fichier que vous contrôlez, sur cet ordinateur.'],
-  ['Une mémoire vérifiée', 'Chaque échange est ajouté à la suite et vérifié. Si quelqu’un modifie la mémoire en secret, MAR le voit.'],
-  ['À vous de choisir', 'Le mode débutant suffit pour l’essentiel. Le mode expert montre les détails. Vous changez quand vous voulez, en bas à gauche.'],
+  ['onb.title1', 'onb.text1'],
+  ['onb.title2', 'onb.text2'],
+  ['onb.title3', 'onb.text3'],
 ];
 let onbStep = 0;
 function showOnb(i) {
   onbStep = i;
-  $('onb-title').textContent = ONB[i][0]; $('onb-text').textContent = ONB[i][1];
+  $('onb-title').textContent = t(ONB[i][0]); $('onb-text').textContent = t(ONB[i][1]);
   $('onb-step').textContent = (i + 1) + ' / ' + ONB.length;
-  $('onb-prev').disabled = i === 0; $('onb-next').textContent = i === ONB.length - 1 ? 'Commencer' : 'Suivant';
+  $('onb-prev').disabled = i === 0; $('onb-next').textContent = t(i === ONB.length - 1 ? 'onb.start' : 'onb.next');
 }
 function finishOnb() { try { localStorage.setItem('mar-onboarded', '1'); } catch (e) { /* stockage indisponible : l'écran reviendra */ } $('onb').close(); }
 $('onb-prev').onclick = () => showOnb(Math.max(0, onbStep - 1));

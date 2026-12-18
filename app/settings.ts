@@ -18,7 +18,8 @@ export interface AppSettings {
 
 /** Erreur de réglage refusé (valeur inconnue, champ inattendu) : le message est destiné à la personne. */
 export class SettingsError extends Error {
-  constructor(message: string) {
+  /** Code stable pour l'interface (qui le traduit) ; le message reste le texte de repli. */
+  constructor(message: string, public readonly code: string, public readonly params?: Record<string, string>) {
     super(message);
     this.name = 'SettingsError';
   }
@@ -34,13 +35,13 @@ export function parseSettingsPatch(input: Record<string, unknown>): Partial<AppS
   const out: Partial<AppSettings> = {};
   for (const [key, value] of Object.entries(input)) {
     if (key === 'mode') {
-      if (!(MODES as readonly unknown[]).includes(value)) throw new SettingsError('Mode inconnu : choisissez « débutant » ou « expert ».');
+      if (!(MODES as readonly unknown[]).includes(value)) throw new SettingsError('Mode inconnu : choisissez « débutant » ou « expert ».', 'mode-unknown');
       out.mode = value as AppMode;
     } else if (key === 'rag') {
-      if (!(RAG_CHOICES as readonly unknown[]).includes(value)) throw new SettingsError('Moteur de recherche inconnu.');
+      if (!(RAG_CHOICES as readonly unknown[]).includes(value)) throw new SettingsError('Moteur de recherche inconnu.', 'rag-unknown');
       out.rag = value as RagChoice;
     } else {
-      throw new SettingsError(`Réglage inconnu : ${key}.`);
+      throw new SettingsError(`Réglage inconnu : ${key}.`, 'setting-unknown', { key });
     }
   }
   return out;

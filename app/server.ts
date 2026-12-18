@@ -50,6 +50,7 @@ const MAX_MESSAGE_CHARS = 100_000;
 /** Derniers échanges envoyés quand un moteur de recherche est actif (sans lui, la fenêtre complète est utilisée). */
 const RAG_RECENT = 6;
 /** Message affiché quand la mémoire active demandée est hors bornes (en mots, comme dans l'interface). */
+const windowRangeCode = { code: 'window-range', params: { min: MAR_MIN_WINDOW, max: MAR_MAX_WINDOW } } as const;
 const windowRangeMessage = () => `La mémoire active doit être comprise entre ${MAR_MIN_WINDOW.toLocaleString('fr-FR')} et ${MAR_MAX_WINDOW.toLocaleString('fr-FR')} mots.`;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -94,7 +95,8 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
     rag: settings.rag,
     engine: resolved().engine,
     ragNote: resolved().note ?? null,
-    ...(classiqueError !== undefined ? { ragError: humanError(classiqueError, { dir: opts.dataDir }).message } : {}),
+    ragState: { fallback: resolved().fallback ?? null, none: resolved().none === true },
+    ...(classiqueError !== undefined ? { ragError: humanError(classiqueError, { dir: opts.dataDir }).message, ragErrorKind: humanError(classiqueError, { dir: opts.dataDir }).kind, ragErrorDir: opts.dataDir } : {}),
     options: ragOptions(ragEnv(), settings.mode),
   });
 
@@ -121,6 +123,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
   };
   const html = await fsp.readFile(path.join(HERE, 'public', 'index.html'));
   const appJs = await fsp.readFile(path.join(HERE, 'public', 'app.js'));
+  const i18nJs = await fsp.readFile(path.join(HERE, 'public', 'i18n.js'));
 
   /** Journal des tours (Glass Box) : ce que le modèle a réellement reçu et répondu, chaîné par empreintes. */
   const turnLog = new MARTurnLog(path.join(opts.dataDir, 'turns'));
@@ -182,18 +185,22 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
   const server = http.createServer(async (req, res) => {
     try {
       const host = (req.headers.host ?? '').replace(/:\d+$/, '');
-      if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) return send(res, 403, { error: 'hôte refusé' });
+      if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) return send(res, 403, { error: 'hôte refusé', code: 'host-refused' });
       const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
       const method = req.method ?? 'GET';
       if (method !== 'GET' && method !== 'HEAD') {
-        if (req.headers['x-mar-app'] !== '1') return send(res, 403, { error: 'en-tête x-mar-app requis' });
+        if (req.headers['x-mar-app'] !== '1') return send(res, 403, { error: 'en-tête x-mar-app requis', code: 'app-header-required' });
         const origin = req.headers.origin;
-        if (origin !== undefined && origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'origine refusée' });
+        if (origin !== undefined && origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'origine refusée', code: 'origin-refused' });
       }
 
       if (method === 'GET' && url.pathname === '/') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP });
         return void res.end(html);
+      }
+      if (method === 'GET' && url.pathname === '/i18n.js') {
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'content-security-policy': CSP, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        return void res.end(i18nJs);
       }
       if (method === 'GET' && url.pathname === '/app.js') {
         res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'content-security-policy': CSP, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
@@ -208,13 +215,13 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
 
       if (method === 'GET' && url.pathname === '/api/stats') {
         const range = parseRange(url.searchParams.get('range') ?? 'today');
-        if (!range) return send(res, 400, { error: 'période inconnue : today, week, month ou all' });
+        if (!range) return send(res, 400, { error: 'période inconnue : today, week, month ou all', code: 'bad-range' });
         const { tours, skipped } = statsLog.views(range);
         return send(res, 200, statsView(range, tours, skipped));
       }
       if (method === 'GET' && url.pathname === '/api/stats/tours') {
         const range = parseRange(url.searchParams.get('range') ?? 'week');
-        if (!range) return send(res, 400, { error: 'période inconnue : today, week, month ou all' });
+        if (!range) return send(res, 400, { error: 'période inconnue : today, week, month ou all', code: 'bad-range' });
         const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') ?? 50) || 50));
         const { tours } = statsLog.views(range);
         return send(res, 200, { tours: tours.slice(-limit).reverse().map(tourView) });
@@ -222,14 +229,14 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       const stour = /^\/api\/stats\/tour\/([0-9a-f]{64})$/.exec(url.pathname);
       if (method === 'GET' && stour) {
         const t = statsLog.tour(stour[1]);
-        if (!t) return send(res, 404, { error: 'tour introuvable' });
+        if (!t) return send(res, 404, { error: 'tour introuvable', code: 'tour-not-found' });
         return send(res, 200, tourView(t));
       }
       if (method === 'POST' && url.pathname === '/api/stats/feedback') {
         const b = await readJson(req);
         const tourId = typeof b.tourId === 'string' ? b.tourId : '';
-        if (!/^[0-9a-f]{64}$/.test(tourId) || (b.vote !== 'up' && b.vote !== 'down')) return send(res, 400, { error: 'retour invalide : un pouce haut ou bas sur un tour' });
-        if (!statsLog.hasTour(tourId)) return send(res, 404, { error: 'tour introuvable' });
+        if (!/^[0-9a-f]{64}$/.test(tourId) || (b.vote !== 'up' && b.vote !== 'down')) return send(res, 400, { error: 'retour invalide : un pouce haut ou bas sur un tour', code: 'bad-vote' });
+        if (!statsLog.hasTour(tourId)) return send(res, 404, { error: 'tour introuvable', code: 'tour-not-found' });
         statsLog.append({ kind: 'feedback', tourId, vote: b.vote, ts: new Date().toISOString() });
         return send(res, 200, { ok: true });
       }
@@ -240,13 +247,13 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       if (method === 'PUT' && url.pathname === '/api/settings') {
         const body = await readJson(req);
         let patch: Partial<AppSettings>;
-        try { patch = parseSettingsPatch(body); } catch (err) { if (err instanceof SettingsError) return send(res, 400, { error: err.message }); throw err; }
+        try { patch = parseSettingsPatch(body); } catch (err) { if (err instanceof SettingsError) return send(res, 400, { error: err.message, code: err.code, params: err.params }); throw err; }
         const next = { ...settings, ...patch };
         if (patch.rag !== undefined) {
           const option = ragOptions(ragEnv(), next.mode).find((o) => o.id === patch.rag);
-          if (option && !option.available) return send(res, 409, { error: ragUnavailableReason(patch.rag) });
+          if (option && !option.available) return send(res, 409, { error: ragUnavailableReason(patch.rag), code: 'rag-unavailable' });
         }
-        try { await saveSettings(next); } catch (err) { const h = humanError(err, { dir: opts.dataDir }); return send(res, 500, { error: h.message, kind: h.kind }); }
+        try { await saveSettings(next); } catch (err) { const h = humanError(err, { dir: opts.dataDir }); return send(res, 500, { error: h.message, kind: h.kind, params: { dir: ` (${opts.dataDir})` } }); }
         settings = next;
         return send(res, 200, settingsView());
       }
@@ -261,7 +268,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         } catch (err) {
           error = `Ollama injoignable (${(err as Error).message})`;
         }
-        return send(res, 200, { engine, uploaded: await library.list(), error });
+        return send(res, 200, { engine, uploaded: await library.list(), error, ...(error ? { code: 'ollama-unreachable' } : {}) });
       }
 
       if (method === 'POST' && url.pathname === '/api/models/upload') {
@@ -280,7 +287,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
 
       if (method === 'GET' && url.pathname === '/api/window-check') {
         const size = Number(url.searchParams.get('size'));
-        try { assertWindowSize(size); } catch { return send(res, 400, { error: windowRangeMessage() }); }
+        try { assertWindowSize(size); } catch { return send(res, 400, { error: windowRangeMessage(), ...windowRangeCode }); }
         return send(res, 200, checkWindowSize(size));
       }
 
@@ -294,7 +301,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       if (method === 'GET' && url.pathname === '/api/memory/scan') {
         const all = url.searchParams.get('all') === '1';
         const session = url.searchParams.get('session') ?? '';
-        if (!all && !SESSION_RE.test(session)) return send(res, 400, { error: 'identifiant de session invalide' });
+        if (!all && !SESSION_RE.test(session)) return send(res, 400, { error: 'identifiant de session invalide', code: 'session-id-invalid' });
         try {
           const scan = marScanStore(store, all ? 'all' : [session]);
           return send(res, 200, { sessions: scan.sessions.length, messages: scan.messages, media: scan.media.length, images: scan.images });
@@ -303,7 +310,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       // --- Glass Box : journal des tours et audit ---
       if (method === 'GET' && url.pathname === '/api/memory/turns') {
         const session = url.searchParams.get('session') ?? '';
-        if (!SESSION_RE.test(session)) return send(res, 400, { error: 'identifiant de session invalide' });
+        if (!SESSION_RE.test(session)) return send(res, 400, { error: 'identifiant de session invalide', code: 'session-id-invalid' });
         const chain = turnLog.verify(session);
         const turns = chain.ok ? turnLog.list(session).map((t) => ({ seq: t.seq, ts: t.ts, model: t.model ?? null, question: t.question, answer: t.output.text, sent: [...(t.input.system ? [{ role: 'system', content: String(t.input.system) }] : []), ...t.input.context.map((m) => ({ role: m.role, content: m.content })), { role: 'user', content: t.question }], windowSize: t.input.windowSize, checkpoint: t.checkpointHash, inputHash: t.inputHash, outputHash: t.outputHash, sealed: t.sealed })) : [];
         return send(res, 200, { session, ok: chain.ok, ...(chain.ok ? {} : { error: chain.error, at: chain.at }), turns });
@@ -322,11 +329,11 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
           marWriteAudit(auditDir, audit);
           const v = marVerifyAudit(auditDir, out.bytes);
           return send(res, 200, { ok: v.ok, ...(v.ok ? {} : { error: v.error }), file: marPath, auditDir, turns: audit.summary.turns, journaled: audit.summary.journaled, files: ['index.md', ...[...audit.files.keys()].filter((f) => f !== 'index.md'), 'audit.manifest.json'] });
-        } catch (err) { return send(res, err instanceof MARFileError ? 404 : 409, { error: `audit refusé : ${(err as Error).message}` }); }
+        } catch (err) { return send(res, err instanceof MARFileError ? 404 : 409, { error: `audit refusé : ${(err as Error).message}`, code: 'audit-refused', params: { detail: (err as Error).message } }); }
       }
       if (method === 'GET' && url.pathname === '/api/memory/audit.zip') {
         const dir = path.join(opts.dataDir, 'exports', 'memoire.audit');
-        if (!fs.existsSync(dir)) return send(res, 404, { error: "aucun audit : cliquez d'abord sur « Exporter l'audit »" });
+        if (!fs.existsSync(dir)) return send(res, 404, { error: "aucun audit : cliquez d'abord sur « Exporter l'audit »", code: 'audit-missing' });
         const entries: { name: string; data: Buffer }[] = [];
         const walk = (d: string, rel: string): void => { for (const f of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => byCodepoint(a.name, b.name))) { if (f.isDirectory()) walk(path.join(d, f.name), `${rel}${f.name}/`); else entries.push({ name: `memoire.audit/${rel}${f.name}`, data: fs.readFileSync(path.join(d, f.name)) }); } };
         walk(dir, '');
@@ -337,12 +344,12 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       if (method === 'GET' && url.pathname === '/api/memory/export') {
         const all = url.searchParams.get('all') === '1';
         const session = url.searchParams.get('session') ?? '';
-        if (!all && !SESSION_RE.test(session)) return send(res, 400, { error: 'identifiant de session invalide' });
+        if (!all && !SESSION_RE.test(session)) return send(res, 400, { error: 'identifiant de session invalide', code: 'session-id-invalid' });
         try {
           const out = await marExportFile(store, { sessions: all ? 'all' : [session], agent: 'assistant', media, includeMedia: url.searchParams.get('media') === '1' });
           res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${out.defaultName}"`, 'content-length': String(out.bytes.length), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
           return void res.end(out.bytes);
-        } catch (err) { return send(res, err instanceof MARFileError ? 404 : 409, { error: `export refusé : ${(err as Error).message}` }); }
+        } catch (err) { return send(res, err instanceof MARFileError ? 404 : 409, { error: `export refusé : ${(err as Error).message}`, code: 'export-refused', params: { detail: (err as Error).message } }); }
       }
       if (method === 'POST' && url.pathname === '/api/memory/import') {
         const onConflict = url.searchParams.get('onConflict') === 'keep' ? 'keep' : 'abort';
@@ -354,7 +361,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         } catch (err) {
           if (err instanceof MARFileError) {
             const conflict = /existe déjà ici avec un historique différent/.test(err.message);
-            return send(res, conflict ? 409 : 422, { ok: false, error: err.message, conflict });
+            return send(res, conflict ? 409 : 422, { ok: false, error: err.message, conflict, ...(conflict ? { code: 'import-conflict' } : {}) });
           }
           throw err;
         }
@@ -372,7 +379,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
           onEvent: (e) => { if (e.type === 'turn' && e.sealed) { titles.clear(); void persist(); } }
         });
         try { const l = await p.listen(opts.proxyPort ?? 8080); proxy = p; proxyInfo = { url: l.url, upstream }; }
-        catch (err) { const h = humanError(err, { port: opts.proxyPort ?? 8080 }); return send(res, 409, { error: h.message, kind: h.kind }); }
+        catch (err) { const h = humanError(err, { port: opts.proxyPort ?? 8080 }); return send(res, 409, { error: h.message, kind: h.kind, params: { port: opts.proxyPort ?? 8080 } }); }
         return send(res, 200, { active: true, url: proxyInfo!.url });
       }
       if (method === 'POST' && url.pathname === '/api/proxy/stop') {
@@ -383,10 +390,10 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       const ex = /^\/api\/sessions\/([^/]+)\/(export|proof)$/.exec(url.pathname);
       if (method === 'GET' && ex) {
         const id = decodeURIComponent(ex[1]);
-        if (!SESSION_RE.test(id)) return send(res, 400, { error: 'identifiant de session invalide' });
+        if (!SESSION_RE.test(id)) return send(res, 400, { error: 'identifiant de session invalide', code: 'session-id-invalid' });
         let built: ReturnType<typeof marExportArchive>;
-        try { built = marExportArchive(store, id); } catch (err) { return send(res, 409, { error: `export refusé : ${(err as Error).message}` }); }
-        if (!built) return send(res, 404, { error: 'session vide ou inconnue' });
+        try { built = marExportArchive(store, id); } catch (err) { return send(res, 409, { error: `export refusé : ${(err as Error).message}`, code: 'export-refused', params: { detail: (err as Error).message } }); }
+        if (!built) return send(res, 404, { error: 'session vide ou inconnue', code: 'session-empty' });
         const isProof = ex[2] === 'proof';
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="${id}${isProof ? '.mar.proof.json' : '.mar'}"`, 'cache-control': 'no-store' });
         return void res.end(JSON.stringify(isProof ? built.proof : built.archive));
@@ -394,7 +401,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
 
       if (method === 'POST' && url.pathname === '/api/verify') {
         const expected = url.searchParams.get('head') ?? undefined;
-        if (expected !== undefined && !/^[0-9a-f]{64}$/.test(expected)) return send(res, 400, { error: 'empreinte attendue invalide (64 hexadécimaux)' });
+        if (expected !== undefined && !/^[0-9a-f]{64}$/.test(expected)) return send(res, 400, { error: 'empreinte attendue invalide (64 hexadécimaux)', code: 'sha-invalid' });
         const bytes = await readBody(req, MAX_EXPORT_BYTES);
         if (bytes.subarray(0, 2).toString() === 'PK') return send(res, 200, marVerifyFile(bytes)); // nouveau fichier .mar (archive)
         return send(res, 200, marVerifyArchive(bytes, expected)); // ancien format JSON
@@ -403,7 +410,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       const m = /^\/api\/sessions\/([^/]+)$/.exec(url.pathname);
       if (method === 'GET' && m) {
         const id = decodeURIComponent(m[1]);
-        if (!SESSION_RE.test(id)) return send(res, 400, { error: 'identifiant de session invalide' });
+        if (!SESSION_RE.test(id)) return send(res, 400, { error: 'identifiant de session invalide', code: 'session-id-invalid' });
         const head = store.headOf(id);
         if (!head) return send(res, 200, { id, messages: [], verified: true, head: null });
         try {
@@ -419,22 +426,22 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         const session = String(b.session ?? '');
         const model = String(b.model ?? '');
         const message = typeof b.message === 'string' ? b.message : '';
-        if (!SESSION_RE.test(session)) return send(res, 400, { error: 'identifiant de session invalide' });
+        if (!SESSION_RE.test(session)) return send(res, 400, { error: 'identifiant de session invalide', code: 'session-id-invalid' });
         if (store.headOf(session) === undefined) { // session nouvelle : minuscules et sans collision de casse
           try { assertNewSession(session, store.tabs()); } catch (err) {
             if (err instanceof SessionNameError) return send(res, err.code === 'invalid' ? 400 : 409, { error: err.message });
             throw err;
           }
         }
-        if (model.length === 0 || model.length > 200) return send(res, 400, { error: 'modèle manquant' });
-        if (message.length === 0 || message.length > MAX_MESSAGE_CHARS) return send(res, 400, { error: `message vide ou trop long (max ${MAX_MESSAGE_CHARS})` });
+        if (model.length === 0 || model.length > 200) return send(res, 400, { error: 'modèle manquant', code: 'model-missing' });
+        if (message.length === 0 || message.length > MAX_MESSAGE_CHARS) return send(res, 400, { error: `message vide ou trop long (max ${MAX_MESSAGE_CHARS})`, code: 'message-too-long', params: { max: MAX_MESSAGE_CHARS } });
         let windowSize = opts.windowSize;
         const auto = b.auto === true && b.windowSize === undefined && opts.autoWindow !== false;
         if (auto) windowSize = marSuggestWindow({ text: message, documents: 0, history: (store.headOf(session)?.depth ?? -1) + 1 }).windowSize;
         if (b.windowSize !== undefined) {
-          try { windowSize = assertWindowSize(b.windowSize); } catch { return send(res, 400, { error: windowRangeMessage() }); }
+          try { windowSize = assertWindowSize(b.windowSize); } catch { return send(res, 400, { error: windowRangeMessage(), ...windowRangeCode }); }
         }
-        if (busy.has(session)) return send(res, 409, { error: 'un tour est déjà en cours sur cette session' });
+        if (busy.has(session)) return send(res, 409, { error: 'un tour est déjà en cours sur cette session', code: 'turn-busy' });
         busy.add(session);
         try {
           // Une instance par requête : elle repart de la tête du store, jamais d'un état d'agent périmé.
@@ -465,9 +472,9 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         }
       }
 
-      return send(res, 404, { error: 'introuvable' });
+      return send(res, 404, { error: 'introuvable', code: 'not-found' });
     } catch (err) {
-      if (err instanceof ModelError) return send(res, err.status, { error: err.message });
+      if (err instanceof ModelError) return send(res, err.status, { error: err.message, ...(err.code ? { code: err.code, params: err.params } : {}) });
       if (process.env.MAR_APP_DEBUG === '1') console.error(err); // trace technique pour le développeur, jamais à l'écran
       const h = humanError(err);
       return send(res, h.kind === 'engine-unreachable' || h.kind === 'engine-error' ? 502 : 500, { error: h.message, kind: h.kind });

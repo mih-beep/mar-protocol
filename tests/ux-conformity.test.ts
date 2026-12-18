@@ -20,6 +20,7 @@ import { findJargon } from '../src/ux-vocabulary.js';
 
 const HTML = fs.readFileSync(new URL('../app/public/index.html', import.meta.url), 'utf8');
 const JS = fs.readFileSync(new URL('../app/public/app.js', import.meta.url), 'utf8');
+const I18N = fs.readFileSync(new URL('../app/public/i18n.js', import.meta.url), 'utf8');
 const VOID = new Set(['input', 'br', 'img', 'hr', 'meta', 'link']);
 
 /** Retire chaque élément marqué data-expert, avec son contenu (balise appariée). */
@@ -81,10 +82,10 @@ test('onboarding : trois écrans, mémorisés dans le navigateur', () => {
   assert.match(JS, /localStorage\.setItem\('mar-onboarded', '1'\)/);
 });
 
-test('mémoire : état vide « Aucune archive » ; import valide « Vérifiée » (textes présents)', () => {
+test('mémoire : état vide « Aucune archive » ; import valide « Vérifiée » (textes présents, en français, dans le dictionnaire)', () => {
   assert.match(HTML, /Aucune archive/);
-  assert.match(JS, /'✓ Vérifiée · '/);
-  assert.match(JS, /○ Aucune archive/);
+  assert.match(I18N, /'mem\.pillNone': '○ Aucune archive'/);
+  assert.match(I18N, /'memory\.importOk': '✓ Vérifiée · /);
 });
 
 test('script : une chaîne au texte technique n\'apparaît que sur une ligne expert', () => {
