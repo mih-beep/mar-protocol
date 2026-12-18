@@ -164,6 +164,10 @@ Le dossier contient `index.md` (vue d'ensemble, verdict), `session-<id>.md` (tou
 
 `app-android/` est une application Capacitor avec un runtime Node embarqué. Sa logique est testée. L'APK v0.7 se compile en CI, et il a été installé et lancé sur un appareil Android réel le 18 décembre 2026. Ce test ne couvre que ceci : l'app s'ouvre, le proxy démarre, et le RAG Léger (SQLite FTS5) est actif. Pas encore testés : un échange réel avec un modèle, les statistiques, et un export puis un import `.mar` réels. Voir [app-android/README-android.md](app-android/README-android.md).
 
+#### APK complet (RAG sémantique embarqué)
+
+L'APK complet embarque le modèle sémantique local. Il se compile seulement sur une machine qui possède le modèle (`MAR_ONNX_MODEL_SRC`). La compilation CI ne l'inclut pas : son APK reste en recherche par mots. Voir [app-android/README-android.md](app-android/README-android.md).
+
 #### Télécharger l'APK (version de test)
 
 Un tag `android-v*` (par exemple `android-v0.1`) lance `.github/workflows/android.yml`. Le workflow compile un APK de débogage et le joint à la release GitHub de ce tag, marquée « pré-version ». C'est une version de test, non signée pour une diffusion.
@@ -196,9 +200,9 @@ Le plugin Node de Capawesome supporte iOS (via Swift Package Manager) : un porta
 
 `extension/` est une extension Manifest V3. Elle observe la dernière question et réponse de claude.ai, chatgpt.com et gemini.google.com une fois la réponse terminée, et scelle chaque échange dans une chaîne de hachages SHA-256 conservée dans le navigateur. Elle n'envoie rien, ne réécrit aucune requête et ne réduit ni les tokens ni les quotas. La chaîne n'est pas signée : elle montre qu'un journal n'a pas été modifié, pas qui l'a écrit. Ses sélecteurs de page ne sont pas vérifiés et elle n'a pas tourné dans un vrai navigateur. Vérifiez un export hors navigateur avec `node extension/tools/verify-journal.mjs <fichier>`. Détails et limites : [extension/README.md](extension/README.md).
 
-## RAG sémantique (optionnel, Ollama)
+## RAG sémantique (optionnel : modèle local ou Ollama)
 
-MAR peut retrouver des passages par le sens, et plus seulement par les mots, grâce à des embeddings calculés par votre propre serveur [Ollama](https://ollama.com). C'est désactivé par défaut : sans Ollama configuré, la recherche par mots reste en place. Chaque passage retrouvé est vérifié contre le message scellé avant d'être présenté. Voir [docs/RAG.md](docs/RAG.md) pour la configuration, les limites et le moteur local ONNX prévu en phase 2.
+MAR peut retrouver des passages par le sens, et plus seulement par les mots. Le moteur par défaut est un modèle local, `multilingual-e5-small` (environ 118 Mo, ONNX, sans réseau), qui tourne sur votre ordinateur ou votre téléphone. [Ollama](https://ollama.com) reste disponible en option avancée, avec votre propre serveur. C'est désactivé par défaut : tant qu'aucun moteur n'est activé, la recherche par mots reste en place. Chaque passage retrouvé est vérifié contre le message scellé avant d'être présenté. Voir [docs/RAG.md](docs/RAG.md) pour la configuration et les limites.
 
 ## Language / Langue
 

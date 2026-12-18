@@ -11,6 +11,7 @@ Application Capacitor 9 (TypeScript sans framework d'interface) qui embarque le 
 | Pont JavaScript du plugin `@capawesome/capacitor-nodejs` (0.4, Capacitor 9, Node.js 24.5) | **vérifié sur appareil** le 18 déc. 2026 : le moteur Node.js 24 démarre, le plugin trouve `www/nodejs`, le canal JavaScript↔Node répond, le format d'arguments `payloadOf` fonctionne |
 | Workflow `android.yml` avec Capacitor 9 | **exécuté** sur le tag `android-v0.7` : compilation verte en CI |
 | Exécution sur un appareil Android (APK v0.7) | **testée** le 18 déc. 2026, périmètre limité : l'app s'ouvre, le proxy démarre, le RAG Léger (SQLite FTS5) est actif. **Non testés** : un premier échange avec un modèle, les statistiques (vides avant ce premier échange), l'export et l'import `.mar` réels |
+| Recherche sémantique (modèle embarqué `multilingual-e5-small`, indexation, progression) | testée avec le vrai SDK et un chargeur factice (`tests/android-app.test.ts`) ; **moteur réel et modèle non testés sur appareil** |
 | Journal du moteur, diagnostic (mode expert), carte d'erreur, préfixe `[MAR]` | testés (`app-android/test/journal.test.ts`) ; l'affichage sur appareil est **non vérifié** |
 
 ## Versions
@@ -25,7 +26,7 @@ Si une étape échoue sur votre machine ou dans le workflow, signalez le message
 
 ## Limites connues
 
-- **Node 24.5 sur Android.** `node:sqlite` est natif : le mode RAG « Léger (SQLite FTS5) » est proposé quand le moteur le détecte. Le mode « Jeu-PNJ » (mémoire par entité) est disponible. Le mode « Sémantique » n'est pas branché dans cette version : il s'affiche désactivé, avec sa raison. Le moteur sémantique (Ollama) existe côté SDK et serveur, voir `docs/RAG.md`.
+- **Node 24.5 sur Android.** `node:sqlite` est natif : le mode RAG « Léger (SQLite FTS5) » est proposé quand le moteur le détecte. Le mode « Jeu-PNJ » (mémoire par entité) est disponible. Le mode « Sémantique » utilise le modèle embarqué `multilingual-e5-small` (environ 118 Mo, hors ligne) quand le paquet le contient : bouton **Indexer**, progression et statistiques. Sans modèle dans le paquet, il reste grisé avec sa raison. La compilation CI ne fournit pas le modèle. Voir `docs/RAG.md`, « Moteur local embarqué (ONNX) ».
 - **Pas de repli sur le moteur factice dans l'APK.** Si le moteur Node ne démarre pas, l'écran affiche la raison. Le moteur factice (`MockBackend`) ne sert que dans un navigateur (aperçu).
 - **Interrupteur « KV Cache »** : l'option est transmise, mais elle n'a aucun effet tant que le moteur local n'expose pas son cache (voir `docs/KVCACHE.md`).
 - Le proxy n'écoute que sur `127.0.0.1`. Un moteur d'inférence local (par exemple llama.cpp ou Ollama dans Termux) doit tourner séparément ; l'URL amont se règle dans l'application.

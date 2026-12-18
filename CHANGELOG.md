@@ -4,19 +4,27 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les ver
 
 ## [Non publié] — 4.1.0 (recherche sémantique)
 
+### Sémantique ONNX embarqué
+- Modèle local `multilingual-e5-small` (environ 118 Mo, ONNX quantifié q8, 384 dimensions, hors ligne) : moteur sémantique par défaut, sur le bureau et dans l'APK. Ollama reste possible, en option avancée.
+- Bureau : le dialogue propose « Local (recommandé) » et « Ollama (avancé) ». Dossier du modèle : `MAR_ONNX_MODEL_DIR`, sinon `<données>/models/multilingual-e5-small`.
+- APK : `prepare-node` copie le moteur, la fermeture de `@huggingface/transformers`, le WebAssembly et le modèle (avec un manifeste à SHA-256). Sans modèle, le mode reste grisé et la recherche par mots fonctionne. Bouton **Indexer**, progression et statistiques.
+- Aucun appel réseau : `allowRemoteModels = false`. Un SHA épinglé qui ne correspond pas refuse le modèle.
+- Le point d'entrée du SDK exporte le moteur sémantique (ajout additif, aucun nom retiré).
+
 ### Ajouté
 - Recherche sémantique par Ollama : modes Sémantique et Mots + sens (fusion RRF, k = 60). Le mode Classique (FTS5) reste le défaut : sans Ollama configuré, rien ne change. Voir `docs/RAG.md`.
 - Index vectoriel JSONL par onglet, avec l'empreinte du moteur : un changement de modèle invalide l'index au lieu de le mélanger.
 - Vérification MAR de chaque passage retrouvé (extrait exact, empreintes) : un passage modifié est refusé et compté.
 - Interface : dialogue de configuration Ollama (test, enregistrement, indexation avec progression) et routes `/api/rag/embeddings/*`.
-- Adaptateur ONNX local : code présent et testé avec un moteur factice, non branché (phase 2).
+- Adaptateur ONNX local, testé avec un moteur factice et, quand le paquet et le modèle sont présents, avec un test réel (`tests/embeddings-onnx-real.test.ts`, ignoré sinon).
 
 ### Limites
-- Pas encore testé contre un vrai Ollama ni un vrai modèle ONNX dans cette version.
-- L'APK Android ne branche pas la recherche sémantique.
+- Pas encore testé contre un vrai Ollama, ni avec le moteur ONNX réel sur un appareil.
+- Le WebAssembly dans la WebView Android, la taille réelle de l'APK et le temps d'indexation sur téléphone ne sont pas mesurés.
+- La compilation CI de l'APK n'embarque pas le modèle : l'APK publiée par la CI reste en recherche par mots.
 
 ### Non modifié
-- Le module `src/rag-local.ts` (FTS5) n'a pas changé. Le SDK reste en 4.0.0 et l'APK en 3.0.0.
+- Le module `src/rag-local.ts` (FTS5) n'a pas changé. Le SDK reste en 4.0.0.
 
 ## [Non publié] — 4.0.0 en préparation
 

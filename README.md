@@ -165,6 +165,10 @@ mar proxy --anthropic --no-openai              # Anthropic only
 
 `app-android/` is a Capacitor application with an embedded Node runtime. Its logic is tested. The v0.7 APK builds in CI, and it was installed and run on a real Android device on 18 December 2026. That test covers only this: the app opens, the proxy starts, and the light RAG (SQLite FTS5) is active. Not yet tested: a real chat exchange with a model, the statistics, and a real `.mar` export and import. See [app-android/README-android.md](app-android/README-android.md).
 
+#### Full APK (with the embedded semantic RAG)
+
+The full APK bundles the local semantic model. It is built only on a machine that holds the model (`MAR_ONNX_MODEL_SRC`). The CI build does not include it, so the CI APK keeps keyword search. See [app-android/README-android.md](app-android/README-android.md).
+
 #### Download the APK (test build)
 
 Pushing a tag named `android-v*` (for example `android-v0.1`) runs `.github/workflows/android.yml`. It builds a debug APK and attaches it to the GitHub release of that tag, marked as a pre-release. This is a test build, not signed for distribution.
@@ -195,9 +199,9 @@ The Capawesome Node plugin does support iOS, through Swift Package Manager, so a
 
 `extension/` is a Manifest V3 extension. It observes the last question and answer on claude.ai, chatgpt.com and gemini.google.com once the answer is complete, and seals each exchange in a SHA-256 hash chain kept in the browser. It sends nothing, rewrites no request, and does not reduce tokens or quotas. The chain is unsigned: it shows that the journal was not changed, not who wrote it. Its page selectors are unverified and it has not been run in a real browser. Verify an export outside the browser with `node extension/tools/verify-journal.mjs <file>`. Details and limits: [extension/README.md](extension/README.md).
 
-## Semantic RAG (optional, Ollama)
+## Semantic RAG (optional: local model or Ollama)
 
-MAR can retrieve passages by meaning, not only by keywords, using embeddings computed by your own [Ollama](https://ollama.com) server. It is off by default: without Ollama configured, MAR keeps its keyword search. Each retrieved passage is checked against the sealed message before it is shown. See [docs/RAG.md](docs/RAG.md) for the setup, the limits, and the local ONNX engine planned for phase 2.
+MAR can retrieve passages by meaning, not only by keywords. The default engine is a local model, `multilingual-e5-small` (about 118 MB, ONNX, no network), which runs on your computer or phone. [Ollama](https://ollama.com) remains available as an advanced option, using your own server. It is off by default: until an engine is turned on, MAR keeps its keyword search. Each retrieved passage is checked against the sealed message before it is shown. See [docs/RAG.md](docs/RAG.md) for the setup and the limits.
 
 ## Language / Langue
 
