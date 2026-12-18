@@ -8,18 +8,18 @@ Application Capacitor 9 (TypeScript sans framework d'interface) qui embarque le 
 |---|---|
 | Logique (réglages, curseur, RAG, badge, valise, contrôleur) | testée (`tests/android-app.test.ts`) |
 | Moteur embarqué (`nodejs-project/handler.mjs`) exécuté avec le vrai SDK | testé via un canal en mémoire, sous Node 22 |
-| Pont JavaScript du plugin `@capawesome/capacitor-nodejs` (0.4, Capacitor 9, Node.js 24.5) | écrit d'après sa documentation (côté Node : `channel.on('nom', (...args) => …)`), **non vérifié** sur appareil |
-| Workflow `android.yml` avec Capacitor 9 | **exécuté** sur le tag `android-v0.7` : compilation verte en CI. Ce n'est pas un test sur appareil |
+| Pont JavaScript du plugin `@capawesome/capacitor-nodejs` (0.4, Capacitor 9, Node.js 24.5) | **vérifié sur appareil** le 18 déc. 2026 : le moteur Node.js 24 démarre, le plugin trouve `www/nodejs`, le canal JavaScript↔Node répond, le format d'arguments `payloadOf` fonctionne |
+| Workflow `android.yml` avec Capacitor 9 | **exécuté** sur le tag `android-v0.7` : compilation verte en CI |
+| Exécution sur un appareil Android (APK v0.7) | **testée** le 18 déc. 2026, périmètre limité : l'app s'ouvre, le proxy démarre, le RAG Léger (SQLite FTS5) est actif. **Non testés** : un premier échange avec un modèle, les statistiques (vides avant ce premier échange), l'export et l'import `.mar` réels |
+| Journal du moteur, diagnostic (mode expert), carte d'erreur, préfixe `[MAR]` | testés (`app-android/test/journal.test.ts`) ; l'affichage sur appareil est **non vérifié** |
 
 ## Versions
 
 | Version | Compilation (CI) | Test sur appareil |
 |---|---|---|
-| v0.7 | ✅ compile | ⏳ à tester sur appareil |
+| v0.7 | ✅ compilé ET testé | ✅ testé le 18 déc. 2026, périmètre limité (voir ci-dessous) |
 
-L'APK v0.7 a été compilé en CI le 17 déc. 2026. Il n'a pas encore été testé sur appareil.
-| Journal du moteur, diagnostic (mode expert), carte d'erreur, préfixe `[MAR]` | testés (`app-android/test/journal.test.ts`) ; l'affichage sur appareil est **non vérifié** |
-| Exécution sur un appareil | **non testée** |
+L'APK v0.7 a été compilé en CI le 17 déc. 2026, puis testé sur un appareil Android réel le 18 déc. 2026, pour ce périmètre seulement : l'app s'ouvre, le proxy démarre, le RAG Léger est actif. Un premier échange avec un modèle (Ollama ou API) reste à faire ; les statistiques (écran « En chiffres ») apparaîtront à ce moment-là.
 
 Si une étape échoue sur votre machine ou dans le workflow, signalez le message d'erreur exact.
 
@@ -71,6 +71,19 @@ Installation directe : `adb install -r android/app/build/outputs/apk/debug/app-d
 4. « Valise .mar » : l'import vérifie le fichier **avant** de toucher à la mémoire. Badge vert « Mémoire Vérifiée » ou rouge « Fichier Altéré ». Un export n'est remis que s'il se vérifie lui-même.
 
 Les clés d'API saisies restent dans le stockage local de l'application ; elles ne sont jamais écrites dans le `.mar`.
+
+## Comment tester en 5 minutes
+
+Ce test couvre le chemin complet : téléphone → proxy → Ollama sur le PC → réponse → statistiques. Il suppose un PC avec Ollama et un téléphone Android 8.0 ou plus, sur le même réseau Wi-Fi.
+
+1. **Installer l'APK** : `adb install -r app-debug.apk`, ou copiez le fichier sur le téléphone et ouvrez-le (il faut autoriser l'installation depuis cette source).
+2. **Ouvrir MAR** : en mode débutant, l'écran présente quatre blocs : Proxy, Fenêtre, RAG, Valise .mar.
+3. **Activer le proxy** : la pastille passe à « Actif » et l'adresse `http://127.0.0.1:8080/v1` apparaît. Le bouton « Copier » la met dans le presse-papiers.
+4. **Brancher Ollama** : sur le PC, Ollama doit écouter sur le réseau local (`OLLAMA_HOST=0.0.0.0`, et le port 11434 ouvert dans le pare-feu). Dans MAR, indiquez l'URL amont `http://<IP-PC>:11434/v1` et le nom du modèle, tel qu'il apparaît dans `ollama list` (par exemple `llama3.2`).
+5. **Envoyer un message** depuis Chatbox, ou tout client compatible OpenAI installé sur le même téléphone : URL de base `http://127.0.0.1:8080/v1`, clé quelconque, modèle choisi. Envoyez une phrase simple.
+6. **Vérifier** : revenez dans MAR. L'écran « En chiffres » n'affiche des chiffres qu'après ce premier échange ; avant, il reste vide. C'est normal.
+
+Le proxy doit rester actif quand l'écran s'éteint : le service d'avant-plan est censé le maintenir. Ce point reste à confirmer par le testeur. Si une étape échoue, copiez le journal (section suivante) et signalez le message exact.
 
 ## Collecter les logs en cas de problème
 

@@ -160,9 +160,9 @@ Le dossier contient `index.md` (vue d'ensemble, verdict), `session-<id>.md` (tou
 
 `--auto-window` sur `mar chat` et `mar proxy` propose une fenêtre de 2k à 32k tokens selon la tâche. Elle propose ; un `--window-size` explicite l'emporte toujours.
 
-### Application Android (pas encore compilée ni testée sur appareil)
+### Application Android (compilée en CI ; testée sur un appareil réel, périmètre limité)
 
-`app-android/` est une application Capacitor avec un runtime Node embarqué. Sa logique est testée ; la compilation de l'APK et le comportement sur appareil ne sont pas vérifiés. Voir [app-android/README-android.md](app-android/README-android.md).
+`app-android/` est une application Capacitor avec un runtime Node embarqué. Sa logique est testée. L'APK v0.7 se compile en CI, et il a été installé et lancé sur un appareil Android réel le 18 décembre 2026. Ce test ne couvre que ceci : l'app s'ouvre, le proxy démarre, et le RAG Léger (SQLite FTS5) est actif. Pas encore testés : un échange réel avec un modèle, les statistiques, et un export puis un import `.mar` réels. Voir [app-android/README-android.md](app-android/README-android.md).
 
 #### Télécharger l'APK (version de test)
 
@@ -176,7 +176,7 @@ git tag -a android-v0.1 -m "APK de test" && git push origin android-v0.1
 
 Clients compatibles : l'application fait tourner le proxy sur l'appareil lui-même (`http://127.0.0.1:8080/v1`, API compatible OpenAI). Tout client de cet appareil configuré avec une URL de base compatible OpenAI peut s'y connecter. L'APK n'intercepte rien. L'interception des applications Claude, ChatGPT ou Gemini sur Android (VPN et autorité de certification) est prévue au plus tôt pour la v3.2.
 
-Non vérifié : le workflow n'a jamais été exécuté dans ce projet, et l'APK n'a pas été installé sur un appareil.
+Compilé par la CI sur le tag `android-v0.7`. Installé et testé sur un appareil Android réel le 18 décembre 2026, dans le périmètre indiqué ci-dessus. L'écran « En chiffres » reste vide jusqu'au premier échange avec un modèle.
 
 #### Télécharger l'app desktop (version de test)
 

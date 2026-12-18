@@ -161,9 +161,9 @@ mar proxy --anthropic --no-openai              # Anthropic only
 
 `--auto-window` on `mar chat` and `mar proxy` proposes a window between 2k and 32k tokens from the task. It proposes; an explicit `--window-size` always wins.
 
-### Android app (not yet built or run on a device)
+### Android app (built in CI; run on one real device, limited scope)
 
-`app-android/` is a Capacitor application with an embedded Node runtime. Its logic is tested; the APK build and device behaviour are not verified. See [app-android/README-android.md](app-android/README-android.md).
+`app-android/` is a Capacitor application with an embedded Node runtime. Its logic is tested. The v0.7 APK builds in CI, and it was installed and run on a real Android device on 18 December 2026. That test covers only this: the app opens, the proxy starts, and the light RAG (SQLite FTS5) is active. Not yet tested: a real chat exchange with a model, the statistics, and a real `.mar` export and import. See [app-android/README-android.md](app-android/README-android.md).
 
 #### Download the APK (test build)
 
@@ -175,7 +175,7 @@ git tag -a android-v0.1 -m "APK de test" && git push origin android-v0.1
 
 Compatible clients: the app runs the proxy on the device itself (`http://127.0.0.1:8080/v1`, OpenAI-compatible API). Any client on that same device configured with an OpenAI-compatible base URL can connect to it. The APK intercepts nothing. Intercepting the Claude, ChatGPT or Gemini apps on Android (VPN and certificate authority) is planned for v3.2 at the earliest.
 
-Not verified: the workflow has never run in this project, and the APK has not been installed on a device.
+Built by CI on the tag `android-v0.7`. Installed and tested on one Android device on 18 December 2026, within the scope stated above. The "In numbers" screen stays empty until the first exchange with a model.
 
 #### Download the desktop app (test build)
 
