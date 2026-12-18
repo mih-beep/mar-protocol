@@ -209,16 +209,37 @@ test('ONNX local : fichier modifié → model-changed, rien n’est calculé', a
   }
 });
 
-test('ONNX local : fichier manquant ou manifeste absent → model-files-missing', async () => {
+test('ONNX local : fichier listé manquant → model-files-missing ; modèle non embarqué → model-not-bundled', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mar-onnx-'));
   try {
     const dir = writeModel(root);
     fs.rmSync(path.join(dir, 'onnx', 'model_quantized.onnx'));
     const { loader } = fakeLoader();
     await assert.rejects(new MAREmbeddingsOnnx({ modelDir: dir, loader }).describe(), isCode('model-files-missing'));
+    // Pas de dossier, ou pas de manifeste : le modèle n'a pas été embarqué du tout.
     const empty = path.join(root, 'vide');
     fs.mkdirSync(empty);
-    await assert.rejects(new MAREmbeddingsOnnx({ modelDir: empty, loader }).describe(), isCode('model-files-missing'));
+    await assert.rejects(new MAREmbeddingsOnnx({ modelDir: empty, loader }).describe(), isCode('model-not-bundled'));
+    await assert.rejects(new MAREmbeddingsOnnx({ modelDir: path.join(root, 'absent'), loader }).describe(), isCode('model-not-bundled'));
+  } finally {
+    removeTree(root);
+  }
+});
+
+test('ONNX local : SHA-256 non épinglé → avertissement, pas de refus, empreinte réelle conservée', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mar-onnx-'));
+  try {
+    const dir = writeModel(root);
+    const manifestPath = path.join(dir, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { files: { path: string; sha256: string | null }[] };
+    for (const f of manifest.files) f.sha256 = null;
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    const warnings: string[] = [];
+    const { loader } = fakeLoader();
+    const fp = await new MAREmbeddingsOnnx({ modelDir: dir, loader, onWarning: (m) => warnings.push(m) }).describe();
+    assert.equal(fp.sha256, sha('POIDS-V1'), 'le SHA réel reste calculé pour l’empreinte');
+    assert.equal(warnings.length, 2, 'un avertissement par fichier non épinglé');
+    assert.match(warnings[0], /non épinglé/);
   } finally {
     removeTree(root);
   }

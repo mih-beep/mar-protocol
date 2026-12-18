@@ -44,6 +44,7 @@ export type MAREmbeddingsErrorCode =
   | 'bad-response'
   | 'empty-text'
   | 'model-files-missing'
+  | 'model-not-bundled'
   | 'model-changed'
   | 'engine-unavailable'
   | 'load-failed';

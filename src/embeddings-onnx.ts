@@ -22,7 +22,8 @@ const MAX_BATCH = 8;
 
 export interface EmbedModelFile {
   path: string;
-  sha256: string;
+  /** SHA-256 épinglé. `null` : non épinglé (développement seulement, un avertissement est émis). */
+  sha256: string | null;
 }
 
 export interface EmbedModelManifest {
@@ -55,8 +56,8 @@ export function parseManifest(raw: unknown): EmbedModelManifest {
   const files: EmbedModelFile[] = (m.files as unknown[]).map((f) => {
     const x = f as Record<string, unknown>;
     if (typeof x?.path !== 'string' || x.path === '' || path.isAbsolute(x.path) || x.path.split(/[\\/]/).includes('..')) bad('chemin de fichier non autorisé');
-    if (typeof x.sha256 !== 'string' || !HEX64.test(x.sha256)) bad(`empreinte SHA-256 invalide pour ${String(x.path)}`);
-    return { path: x.path as string, sha256: x.sha256 as string };
+    if (x.sha256 !== null && (typeof x.sha256 !== 'string' || !HEX64.test(x.sha256))) bad(`empreinte SHA-256 invalide pour ${String(x.path)}`);
+    return { path: x.path as string, sha256: x.sha256 as string | null };
   });
   let prefixes: EmbedModelManifest['prefixes'];
   if (m.prefixes !== undefined) {
@@ -85,7 +86,7 @@ export async function readManifest(modelDir: string): Promise<EmbedModelManifest
   try {
     text = await fsp.readFile(path.join(modelDir, EMBED_MANIFEST), 'utf8');
   } catch {
-    throw new MAREmbeddingsError(`modèle local absent : ${EMBED_MANIFEST} introuvable dans ${modelDir}`, 'model-files-missing', { dir: modelDir });
+    throw new MAREmbeddingsError(`modèle local absent : ${EMBED_MANIFEST} introuvable dans ${modelDir}`, 'model-not-bundled', { dir: modelDir });
   }
   let raw: unknown;
   try {
@@ -128,8 +129,18 @@ export function sha256File(file: string): Promise<string> {
 }
 
 /** Hache chaque fichier listé et compare à l'empreinte du manifeste. Renvoie l'empreinte des poids (le premier fichier .onnx). */
-export async function verifyModelFiles(modelDir: string, manifest: EmbedModelManifest): Promise<string> {
+/**
+ * Vérifie chaque fichier listé : présence, puis SHA-256 s'il est épinglé. Une empreinte `null` n'est pas comparée (développement
+ * seulement) : un avertissement est émis, et l'empreinte réelle sert quand même à identifier le moteur.
+ * Renvoie le SHA-256 des poids (le premier fichier .onnx).
+ */
+export async function verifyModelFiles(
+  modelDir: string,
+  manifest: EmbedModelManifest,
+  onWarning: (message: string) => void = () => {},
+): Promise<string> {
   let weights: string | undefined;
+  let first: string | undefined;
   for (const f of manifest.files) {
     const full = path.join(modelDir, f.path);
     try {
@@ -138,12 +149,15 @@ export async function verifyModelFiles(modelDir: string, manifest: EmbedModelMan
       throw new MAREmbeddingsError(`modèle local incomplet : fichier manquant ${f.path}`, 'model-files-missing', { path: f.path });
     }
     const actual = await sha256File(full);
-    if (actual !== f.sha256) {
+    if (f.sha256 === null) {
+      onWarning(`SHA-256 non épinglé pour ${f.path} : vérification ignorée (à épingler avant un build livré).`);
+    } else if (actual !== f.sha256) {
       throw new MAREmbeddingsError(`fichier du modèle local altéré ou modifié : ${f.path}. Réinstallez l’application.`, 'model-changed', { path: f.path });
     }
+    first ??= actual;
     if (weights === undefined && f.path.endsWith('.onnx')) weights = actual;
   }
-  return weights ?? manifest.files[0].sha256;
+  return weights ?? first ?? '';
 }
 
 /** Extracteur : reçoit des textes déjà préfixés, renvoie un tenseur (ou des lignes) de vecteurs normalisés. */
@@ -152,8 +166,8 @@ export type ExtractorLoader = (modelDir: string, manifest: EmbedModelManifest) =
 
 /**
  * Chargeur par défaut : @huggingface/transformers, hors ligne (aucun téléchargement, seul le dossier local est lu).
- * `MAR_EMBED_DEVICE` (optionnel) est transmis tel quel au moteur, par exemple « wasm » ou « cpu » : le choix du bon réglage
- * sur Android n'est pas vérifié à ce jour.
+ * Périphérique « wasm » par défaut (onnxruntime-web, sans binaire natif, donc utilisable sur Android). `MAR_EMBED_DEVICE`
+ * le remplace. Le comportement de ce réglage sur Android n'est pas vérifié à ce jour.
  */
 export const loadWithTransformers: ExtractorLoader = async (modelDir, manifest) => {
   const spec: string = '@huggingface/transformers';
@@ -165,13 +179,14 @@ export const loadWithTransformers: ExtractorLoader = async (modelDir, manifest) 
   }
   lib.env.allowRemoteModels = false;
   lib.env.allowLocalModels = true;
+  lib.env.useBrowserCache = false;
   lib.env.localModelPath = path.dirname(modelDir) + path.sep;
-  const device = process.env.MAR_EMBED_DEVICE;
+  const device = process.env.MAR_EMBED_DEVICE ?? 'wasm';
   try {
     return await lib.pipeline('feature-extraction', path.basename(modelDir), {
       dtype: manifest.dtype,
       local_files_only: true,
-      ...(device ? { device } : {}),
+      device,
     });
   } catch (err) {
     throw new MAREmbeddingsError(`Le moteur local n’a pas pu démarrer sur cet appareil : ${(err as Error).message}`, 'load-failed');
@@ -183,6 +198,8 @@ export interface MAREmbeddingsOnnxOptions {
   modelDir: string;
   /** Chargeur du moteur. Défaut : loadWithTransformers. Les tests le remplacent. */
   loader?: ExtractorLoader;
+  /** Avertissements (SHA non épinglé...). Défaut : console.warn. */
+  onWarning?: (message: string) => void;
 }
 
 interface Prepared {
@@ -202,11 +219,13 @@ export class MAREmbeddingsOnnx implements MAREmbeddings {
   public readonly backend = 'onnx' as const;
   private readonly modelDir: string;
   private readonly loader: ExtractorLoader;
+  private readonly onWarning: (message: string) => void;
   private prepared?: Promise<Prepared>;
 
   constructor(options: MAREmbeddingsOnnxOptions) {
     this.modelDir = options.modelDir;
     this.loader = options.loader ?? loadWithTransformers;
+    this.onWarning = options.onWarning ?? ((message) => console.warn(`[mar] ${message}`));
   }
 
   /** Nom du modèle, déduit du nom du dossier (le manifeste n'est lu qu'au premier calcul : ce getter reste synchrone). */
@@ -219,7 +238,7 @@ export class MAREmbeddingsOnnx implements MAREmbeddings {
     if (this.prepared === undefined) {
       const attempt = (async (): Promise<Prepared> => {
         const manifest = await readManifest(this.modelDir);
-        const weightsSha256 = await verifyModelFiles(this.modelDir, manifest);
+        const weightsSha256 = await verifyModelFiles(this.modelDir, manifest, this.onWarning);
         const run = await this.loader(this.modelDir, manifest);
         return { manifest, weightsSha256, run };
       })();
