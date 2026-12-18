@@ -4,9 +4,16 @@
  */
 import type { AppMode, RagChoice } from './settings.js';
 
+/** État du moteur sémantique. L'interface traduit chaque valeur par sa clé `rag.semantic.state.<valeur>`. */
+export type SemanticState = 'ready' | 'not-configured' | 'unreachable' | 'model-missing' | 'model-changed' | 'error';
+
 export interface RagEnvironment {
   /** Le moteur Classique (SQLite FTS5) peut-il être ouvert ici ? */
   hasSqlite: boolean;
+  /** Le moteur sémantique est-il configuré et validé (Ollama a répondu à un test) ? */
+  semanticReady?: boolean;
+  /** État détaillé du moteur sémantique, pour expliquer pourquoi il est indisponible. */
+  semanticState?: SemanticState;
   /** Nom du plugin MAR_RAG_Interface branché (MAR_APP_RAG), s'il existe. */
   pluginName?: string;
   /** Nom de l'adaptateur de jeu configuré, s'il existe. Aucun n'est livré dans cette version. */
@@ -32,12 +39,12 @@ const DEFINITIONS: Record<RagChoice, RagDefinition> = {
     expertNote: "Index dans le dossier de données (rag/index.sqlite), reconstruit à partir de la mémoire scellée. Rien n'est modifié dans la mémoire.",
   },
   intelligent: {
-    label: 'Intelligent',
-    help: 'Comprend le sens (voiture ≈ véhicule), nécessite ~120 Mo téléchargés.',
-    available: () => false,
-    unavailableReason: "Bientôt disponible : le téléchargement du modèle n'est pas encore branché dans cette version.",
-    engine: () => '@huggingface/transformers (embeddings locaux, optionnel)',
-    expertNote: "Non livré dans cette version : l'installation est optionnelle et le modèle n'a pas été testé ici.",
+    label: 'Sémantique',
+    help: 'Comprend le sens : « budget » retrouve « financement annuel ». Utilise votre serveur Ollama.',
+    available: (env) => env.semanticReady === true,
+    unavailableReason: "La recherche sémantique n'est pas prête : configurez Ollama d'abord.",
+    engine: () => 'Embeddings Ollama · index JSONL · fusion RRF avec la recherche par mots',
+    expertNote: 'Index dans rag/embeddings. Chaque passage est relu et vérifié dans la mémoire scellée avant envoi.',
   },
   jeu: {
     label: 'Jeu vidéo',
@@ -64,6 +71,8 @@ export interface RagOption {
   available: boolean;
   /** Raison lisible quand le moteur est indisponible. */
   unavailableReason?: string;
+  /** Pour le moteur sémantique : état détaillé (la raison ci-dessus reste la même). */
+  semanticState?: SemanticState;
   /** Présents seulement en mode expert. */
   engine?: string;
   expertNote?: string;
@@ -74,14 +83,17 @@ export function ragOptions(env: RagEnvironment, mode: AppMode): RagOption[] {
   return (Object.keys(DEFINITIONS) as RagChoice[]).map((id) => {
     const d = DEFINITIONS[id];
     const available = d.available(env);
-    const base: RagOption = { id, label: d.label, help: d.help, available, ...(available ? {} : { unavailableReason: d.unavailableReason }) };
+    const base: RagOption = {
+      id, label: d.label, help: d.help, available, ...(available ? {} : { unavailableReason: d.unavailableReason }),
+      ...(id === 'intelligent' ? { semanticState: env.semanticState ?? 'not-configured' } : {}),
+    };
     return mode === 'expert' ? { ...base, engine: d.engine(env), expertNote: d.expertNote } : base;
   });
 }
 
 export interface ResolvedRag {
   /** Moteur réellement utilisé pour cette question. */
-  engine: 'classique' | 'personnalise' | 'none';
+  engine: 'classique' | 'personnalise' | 'semantic' | 'none';
   /** Message expliquant un repli (choix indisponible). */
   note?: string;
   /** Même repli, en données : l'interface le traduit à partir des identifiants de moteur. */
@@ -97,9 +109,9 @@ export interface ResolvedRag {
 export function resolveRag(choice: RagChoice, env: RagEnvironment): ResolvedRag {
   const order: RagChoice[] = [choice, 'classique', 'personnalise'];
   for (const id of order) {
-    if (id !== 'classique' && id !== 'personnalise') continue;
+    if (id !== 'classique' && id !== 'personnalise' && id !== 'intelligent') continue;
     if (!DEFINITIONS[id].available(env)) continue;
-    const engine = id === 'personnalise' ? 'personnalise' : 'classique';
+    const engine = id === 'personnalise' ? 'personnalise' : id === 'intelligent' ? 'semantic' : 'classique';
     return id === choice ? { engine } : { engine, note: `${DEFINITIONS[choice].label} n'est pas disponible : ${DEFINITIONS[id].label} est utilisé à la place.`, fallback: { from: choice, to: id } };
   }
   return { engine: 'none', note: "Aucun moteur de recherche n'est disponible : seuls les derniers échanges sont envoyés.", none: true };

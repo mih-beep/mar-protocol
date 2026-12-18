@@ -13,7 +13,7 @@ export function ragOptions(c: RuntimeCapabilities | null): RagOption[] {
   const unknown = c === null ? "runtime non démarré : capacités inconnues" : undefined;
   return [
     { mode: 'light', label: 'Léger (SQLite FTS5)', enabled: c?.sqliteFts === true, reason: c?.sqliteFts === false ? `node:sqlite absent (Node ${c.nodeVersion}) : il faut Node ≥ 22.5. Sans lui, la mémoire reste dans la fenêtre, sans recherche.` : unknown },
-    { mode: 'semantic', label: 'Sémantique (embeddings locaux)', enabled: c?.embeddings === true, reason: c?.embeddings === false ? "aucun moteur d'embeddings local branché dans ce build" : unknown },
+    { mode: 'semantic', label: 'Sémantique (embeddings locaux)', enabled: c?.embeddings === true, reason: c?.embeddings === false ? "configurer Ollama : pas encore disponible dans l'app Android (version actuelle)" : unknown },
     // Le mode Jeu-PNJ n'a besoin d'aucune recherche : le jeu désigne l'entité, MAR relit sa chaîne.
     { mode: 'npc', label: 'Jeu-PNJ (par identifiant d\'entité)', enabled: true }
   ];

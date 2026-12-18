@@ -298,14 +298,21 @@ function renderRag() {
   const box = $('rag-options'); box.textContent = '';
   for (const o of settings.options) {
     const row = document.createElement('div'); row.className = 'row';
-    const r = document.createElement('input'); r.type = 'radio'; r.name = 'rag'; r.value = o.id; r.checked = o.id === settings.rag; r.disabled = !o.available;
+    const r = document.createElement('input'); r.type = 'radio'; r.name = 'rag'; r.value = o.id; r.checked = o.id === settings.rag;
+    // Sémantique reste cliquable même non prêt : il ouvre sa configuration au lieu d'être grisé sans explication.
+    r.disabled = !o.available && o.id !== 'intelligent';
     r.onchange = async () => {
-      try { settings = await putSettings({ rag: o.id }); $('rag-note').textContent = ragNoteText(settings); renderRag(); }
+      if (o.id === 'intelligent' && !o.available) { renderRag(); await openSemantic(); return; }
+      try { settings = await putSettings({ rag: o.id }); $('rag-note').textContent = ragNoteText(settings); renderRag(); refreshSemantic(); }
       catch (e) { $('rag-note').textContent = e.message; r.checked = false; renderRag(); }
     };
     const label = document.createElement('label'); label.append(r, ' ' + t('rag.' + o.id + '.label') + ' — ' + t('rag.' + o.id + '.help'));
     row.append(label);
     if (!o.available) { const why = document.createElement('div'); why.className = 'note'; why.style.width = '100%'; why.textContent = t('rag.' + o.id + '.unavailable'); row.append(why); }
+    if (o.id === 'intelligent' && o.semanticState && o.semanticState !== 'ready') {
+      const st = document.createElement('div'); st.className = 'note'; st.style.width = '100%';
+      st.textContent = t(SEM_STATE[o.semanticState] || SEM_STATE.error); row.append(st);
+    }
     if (o.id === 'personnalise' && mode !== 'expert') {
       const link = document.createElement('a'); link.href = '#'; link.className = 'note'; link.textContent = t('rag.configureAdvanced');
       link.onclick = async (e) => { e.preventDefault(); try { settings = await putSettings({ mode: 'expert' }); applyMode('expert'); renderRag(); refreshProxy(); } catch (err) { $('rag-note').textContent = err.message; } };
@@ -390,10 +397,138 @@ function maybeOnboard() {
   if (!seen) { showOnb(0); $('onb').showModal(); }
 }
 
+// --- Recherche sémantique (Ollama) : configuration, test, indexation --------------------------------------------------
+const SEM_MODELS = ['nomic-embed-text', 'mxbai-embed-large', 'all-minilm'];
+// Clés écrites en entier : chacune est vérifiable dans les deux langues.
+const SEM_STATE = {
+  'ready': 'rag.semantic.state.ready',
+  'not-configured': 'rag.semantic.state.not-configured',
+  'unreachable': 'rag.semantic.state.unreachable',
+  'model-missing': 'rag.semantic.state.model-missing',
+  'model-changed': 'rag.semantic.state.model-changed',
+  'error': 'rag.semantic.state.error',
+};
+const SEM_JSON = { 'content-type': 'application/json' };
+let semPollTimer = null;
+const semMsg = (text) => { $('sem-msg').textContent = text; };
+const semFail = (e) => semMsg(e.message || String(e));
+/** Texte d'une erreur du serveur (objet { code, error, params }) ou texte brut. */
+const errText = (x) => (typeof x === 'string' ? x : x ? i18n.messageOf(x, x.error) : '');
+
+function renderSemModels(preset) {
+  const box = $('sem-models'); box.textContent = '';
+  for (const m of SEM_MODELS) {
+    const r = document.createElement('input'); r.type = 'radio'; r.name = 'semmodel'; r.value = m; r.checked = m === preset;
+    const l = document.createElement('label'); l.append(r, ' ' + m + '  ');
+    box.append(l);
+  }
+}
+function semModel() {
+  const custom = $('sem-model').value.trim();
+  if (custom) return custom;
+  const r = document.querySelector('input[name=semmodel]:checked');
+  return r ? r.value : '';
+}
+function showSemIndex(st) {
+  $('sem-index').hidden = !st.configured;
+  $('sem-index-go').hidden = Boolean(st.invalid);
+  $('sem-reindex').hidden = !st.invalid;
+  $('sem-stats').textContent = st.configured
+    ? t('rag.semantic.indexed.stats', { count: i18n.plural(st.indexed || 0, 'passage'), model: st.model || '' }) + (st.invalid ? ' · ' + t('rag.semantic.invalid.modelChanged') : '')
+    : '';
+}
+/** Une ligne d'état sous la carte RAG et dans le dialogue : prêt, ou la raison claire de l'indisponibilité. */
+function renderSemStatus(st) {
+  const state = st.configured ? (st.available ? 'ready' : (st.state || 'error')) : 'not-configured';
+  const stats = st.configured && st.indexed ? ' · ' + t('rag.semantic.indexed.stats', { count: i18n.plural(st.indexed, 'passage'), model: st.model || '' }) : '';
+  $('sem-status').textContent = t(SEM_STATE[state] || SEM_STATE.error) + stats;
+}
+async function refreshSemantic() {
+  try { renderSemStatus(await api('/api/rag/embeddings/status')); }
+  catch (e) { $('sem-status').textContent = e.message; }
+}
+async function openSemantic() {
+  let st;
+  try { st = await api('/api/rag/embeddings/status'); } catch (e) { $('rag-note').textContent = e.message; return; }
+  $('sem-url').value = st.url || st.defaultUrl || '';
+  const preset = SEM_MODELS.includes(st.model) ? st.model : (st.model ? '' : SEM_MODELS[0]);
+  renderSemModels(preset);
+  $('sem-model').value = st.model && !SEM_MODELS.includes(st.model) ? st.model : '';
+  $('sem-mode').value = st.mode === 'semantic' ? 'semantic' : 'hybrid';
+  semMsg(errText(st.error));
+  showSemIndex(st);
+  renderSemStatus(st);
+  $('semantic-dlg').showModal();
+  if (st.progress && st.progress.running) watchSemIndex();
+}
+const semConfigBody = (extra) => JSON.stringify({ backend: 'ollama', url: $('sem-url').value.trim(), model: semModel(), ...extra });
+
+$('open-semantic').onclick = openSemantic;
+$('sem-close').onclick = () => { clearTimeout(semPollTimer); $('semantic-dlg').close(); };
+$('sem-test').onclick = async () => {
+  try {
+    await api('/api/rag/embeddings/config', { method: 'POST', headers: SEM_JSON, body: semConfigBody({ dryRun: true }) });
+    semMsg(t('rag.semantic.test.ok'));
+  } catch (e) { semMsg(t('rag.semantic.test.fail', { error: e.message })); }
+};
+$('sem-save').onclick = async () => {
+  try {
+    const r = await api('/api/rag/embeddings/config', { method: 'POST', headers: SEM_JSON, body: semConfigBody({}) });
+    settings = await putSettings({ rag: 'intelligent' });
+    renderRag();
+    renderSemStatus(r.status);
+    showSemIndex(r.status);
+    semMsg(t('rag.semantic.saved'));
+  } catch (e) { semFail(e); }
+};
+async function watchSemIndex() {
+  clearTimeout(semPollTimer);
+  try {
+    const st = await api('/api/rag/embeddings/status');
+    const p = st.progress;
+    $('sem-prog').hidden = !p.running;
+    $('sem-prog').max = Math.max(1, p.total);
+    $('sem-prog').value = p.done;
+    if (p.running) {
+      semMsg(t('rag.semantic.indexing', { done: p.done, total: p.total }));
+      semPollTimer = setTimeout(watchSemIndex, 1000);
+      return;
+    }
+    $('sem-index-go').disabled = false;
+    semMsg(errText(st.lastIndexError));
+    renderSemStatus(st);
+    showSemIndex(st);
+  } catch (e) { semFail(e); }
+}
+async function startSemIndex() {
+  try {
+    await api('/api/rag/embeddings/index', { method: 'POST', headers: SEM_JSON, body: '{}' });
+    $('sem-index-go').disabled = true;
+    watchSemIndex();
+  } catch (e) { semFail(e); }
+}
+$('sem-index-go').onclick = startSemIndex;
+$('sem-reindex').onclick = async () => {
+  try {
+    await api('/api/rag/embeddings/clear', { method: 'POST', headers: SEM_JSON, body: '{}' });
+    await startSemIndex();
+  } catch (e) { semFail(e); }
+};
+$('sem-mode').onchange = async () => {
+  try {
+    await api('/api/rag/embeddings/mode', { method: 'POST', headers: SEM_JSON, body: JSON.stringify({ mode: $('sem-mode').value }) });
+    settings = await api('/api/settings');
+    renderRag();
+    const st = await api('/api/rag/embeddings/status');
+    renderSemStatus(st);
+    showSemIndex(st);
+  } catch (e) { semFail(e); }
+};
+
 // --- Démarrage -------------------------------------------------------------------------------------------------------------
 (async () => {
   buildMemActive();
-  try { settings = await api('/api/settings'); applyMode(settings.mode); renderRag(); } catch (e) { $('rag-note').textContent = e.message; applyMode('debutant'); }
+  try { settings = await api('/api/settings'); applyMode(settings.mode); renderRag(); refreshSemantic(); } catch (e) { $('rag-note').textContent = e.message; applyMode('debutant'); }
   try { const s = await api('/api/status'); const i = WINDOWS.indexOf(s.windowSize); $('win').value = i >= 0 ? i : 1; } catch (e) { /* valeur par défaut */ }
   await updateWindow();
   await refreshStatus();
