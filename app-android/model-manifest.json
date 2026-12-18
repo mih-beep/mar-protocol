@@ -1,0 +1,13 @@
+{
+  "model": "multilingual-e5-small",
+  "source": "Xenova/multilingual-e5-small",
+  "dtype": "q8",
+  "dimensions": 384,
+  "prefixes": { "query": "query: ", "passage": "passage: " },
+  "files": [
+    { "path": "config.json", "sha256": null },
+    { "path": "tokenizer.json", "sha256": null },
+    { "path": "tokenizer_config.json", "sha256": null },
+    { "path": "onnx/model_quantized.onnx", "sha256": null }
+  ]
+}
