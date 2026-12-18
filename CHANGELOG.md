@@ -2,6 +2,22 @@
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les versions suivent le [versionnement sémantique](https://semver.org/lang/fr/).
 
+## [Non publié] — 4.1.0 (recherche sémantique)
+
+### Ajouté
+- Recherche sémantique par Ollama : modes Sémantique et Mots + sens (fusion RRF, k = 60). Le mode Classique (FTS5) reste le défaut : sans Ollama configuré, rien ne change. Voir `docs/RAG.md`.
+- Index vectoriel JSONL par onglet, avec l'empreinte du moteur : un changement de modèle invalide l'index au lieu de le mélanger.
+- Vérification MAR de chaque passage retrouvé (extrait exact, empreintes) : un passage modifié est refusé et compté.
+- Interface : dialogue de configuration Ollama (test, enregistrement, indexation avec progression) et routes `/api/rag/embeddings/*`.
+- Adaptateur ONNX local : code présent et testé avec un moteur factice, non branché (phase 2).
+
+### Limites
+- Pas encore testé contre un vrai Ollama ni un vrai modèle ONNX dans cette version.
+- L'APK Android ne branche pas la recherche sémantique.
+
+### Non modifié
+- Le module `src/rag-local.ts` (FTS5) n'a pas changé. Le SDK reste en 4.0.0 et l'APK en 3.0.0.
+
 ## [Non publié] — 4.0.0 en préparation
 
 ### Modifié (format : rupture pour les lecteurs antérieurs à 4.0.0)

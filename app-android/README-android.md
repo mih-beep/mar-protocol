@@ -25,7 +25,7 @@ Si une étape échoue sur votre machine ou dans le workflow, signalez le message
 
 ## Limites connues
 
-- **Node 24.5 sur Android.** `node:sqlite` est natif : le mode RAG « Léger (SQLite FTS5) » est proposé quand le moteur le détecte. Le mode « Jeu-PNJ » (mémoire par entité) est disponible. Le mode « Sémantique » n'est pas câblé (aucun modèle d'embeddings fourni).
+- **Node 24.5 sur Android.** `node:sqlite` est natif : le mode RAG « Léger (SQLite FTS5) » est proposé quand le moteur le détecte. Le mode « Jeu-PNJ » (mémoire par entité) est disponible. Le mode « Sémantique » n'est pas branché dans cette version : il s'affiche désactivé, avec sa raison. Le moteur sémantique (Ollama) existe côté SDK et serveur, voir `docs/RAG.md`.
 - **Pas de repli sur le moteur factice dans l'APK.** Si le moteur Node ne démarre pas, l'écran affiche la raison. Le moteur factice (`MockBackend`) ne sert que dans un navigateur (aperçu).
 - **Interrupteur « KV Cache »** : l'option est transmise, mais elle n'a aucun effet tant que le moteur local n'expose pas son cache (voir `docs/KVCACHE.md`).
 - Le proxy n'écoute que sur `127.0.0.1`. Un moteur d'inférence local (par exemple llama.cpp ou Ollama dans Termux) doit tourner séparément ; l'URL amont se règle dans l'application.

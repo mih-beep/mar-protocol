@@ -195,6 +195,10 @@ The Capawesome Node plugin does support iOS, through Swift Package Manager, so a
 
 `extension/` is a Manifest V3 extension. It observes the last question and answer on claude.ai, chatgpt.com and gemini.google.com once the answer is complete, and seals each exchange in a SHA-256 hash chain kept in the browser. It sends nothing, rewrites no request, and does not reduce tokens or quotas. The chain is unsigned: it shows that the journal was not changed, not who wrote it. Its page selectors are unverified and it has not been run in a real browser. Verify an export outside the browser with `node extension/tools/verify-journal.mjs <file>`. Details and limits: [extension/README.md](extension/README.md).
 
+## Semantic RAG (optional, Ollama)
+
+MAR can retrieve passages by meaning, not only by keywords, using embeddings computed by your own [Ollama](https://ollama.com) server. It is off by default: without Ollama configured, MAR keeps its keyword search. Each retrieved passage is checked against the sealed message before it is shown. See [docs/RAG.md](docs/RAG.md) for the setup, the limits, and the local ONNX engine planned for phase 2.
+
 ## Language / Langue
 
 The MAR App (and the desktop app, which shows the same page) is available in **French** and **English**, and in nothing else for now. On first launch it follows your browser language: French if it starts with `fr`, English otherwise. Change it in **Settings** (bottom of the left sidebar, in beginner and expert modes alike). The choice is kept in the browser, and the page reloads to apply it.
