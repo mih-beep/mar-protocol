@@ -15,6 +15,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les ver
 - Modèle local `multilingual-e5-small` (environ 118 Mo, ONNX quantifié q8, 384 dimensions, hors ligne) : moteur sémantique par défaut, sur le bureau et dans l'APK. Ollama reste possible, en option avancée.
 - Bureau : le dialogue propose « Local (recommandé) » et « Ollama (avancé) ». Dossier du modèle : `MAR_ONNX_MODEL_DIR`, sinon `<données>/models/multilingual-e5-small`.
 - APK : `prepare-node` copie le moteur, la fermeture de `@huggingface/transformers`, le WebAssembly et le modèle (avec un manifeste à SHA-256). Sans modèle, le mode reste grisé et la recherche par mots fonctionne. Bouton **Indexer**, progression et statistiques.
+- CI Android : le workflow télécharge le modèle (`app-android/scripts/fetch-model.mjs`, commit résolu, empreinte LFS quand l'API la fournit), le copie avec `MAR_REQUIRE_MODEL=1`, contrôle le moteur copié et l'APK produite (`verify-engine.mjs`), et échoue si le modèle manque. Non exécuté sur GitHub Actions à ce stade.
 - Aucun appel réseau : `allowRemoteModels = false`. Un SHA épinglé qui ne correspond pas refuse le modèle.
 - Le point d'entrée du SDK exporte le moteur sémantique (ajout additif, aucun nom retiré).
 
@@ -28,7 +29,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les ver
 ### Limites
 - Pas encore testé contre un vrai Ollama, ni avec le moteur ONNX réel sur un appareil.
 - Le WebAssembly dans la WebView Android, la taille réelle de l'APK et le temps d'indexation sur téléphone ne sont pas mesurés.
-- La compilation CI de l'APK n'embarque pas le modèle : l'APK publiée par la CI reste en recherche par mots.
+- L'étape de modèle du workflow CI n'a pas encore été exécutée sur GitHub Actions. La taille réelle de l'APK (estimée à 280 Mo) et le chargement sur appareil ne sont pas mesurés.
 
 ### Non modifié
 - Le module `src/rag-local.ts` (FTS5) n'a pas changé. Le SDK reste en 4.0.0.

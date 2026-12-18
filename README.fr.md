@@ -166,7 +166,7 @@ Le dossier contient `index.md` (vue d'ensemble, verdict), `session-<id>.md` (tou
 
 #### APK complet (RAG sémantique embarqué)
 
-L'APK complet embarque le modèle sémantique local. Il se compile seulement sur une machine qui possède le modèle (`MAR_ONNX_MODEL_SRC`). La compilation CI ne l'inclut pas : son APK reste en recherche par mots. Voir [app-android/README-android.md](app-android/README-android.md).
+L'APK de publication doit embarquer le modèle sémantique local : la CI le télécharge pendant le build avec `app-android/scripts/fetch-model.mjs`, et le build échoue s'il manque. Cette étape n'a pas encore été exécutée sur GitHub Actions, et le fonctionnement sur appareil n'est pas vérifié. Taille attendue : environ 280 Mo (estimation, à confirmer dans le journal CI). Voir [app-android/README-android.md](app-android/README-android.md).
 
 #### Télécharger l'APK (version de test)
 

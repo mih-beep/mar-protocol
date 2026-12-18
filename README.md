@@ -167,7 +167,7 @@ mar proxy --anthropic --no-openai              # Anthropic only
 
 #### Full APK (with the embedded semantic RAG)
 
-The full APK bundles the local semantic model. It is built only on a machine that holds the model (`MAR_ONNX_MODEL_SRC`). The CI build does not include it, so the CI APK keeps keyword search. See [app-android/README-android.md](app-android/README-android.md).
+The release APK is meant to bundle the local semantic model. CI downloads it during the build with `app-android/scripts/fetch-model.mjs`, and the build fails if the model is missing. This step has not yet run on GitHub Actions, and the on-device behaviour is not verified. Expected APK size: about 280 MB (an estimate, to confirm in the CI log). See [app-android/README-android.md](app-android/README-android.md).
 
 #### Download the APK (test build)
 

@@ -26,7 +26,7 @@ Si une étape échoue sur votre machine ou dans le workflow, signalez le message
 
 ## Limites connues
 
-- **Node 24.5 sur Android.** `node:sqlite` est natif : le mode RAG « Léger (SQLite FTS5) » est proposé quand le moteur le détecte. Le mode « Jeu-PNJ » (mémoire par entité) est disponible. Le mode « Sémantique » utilise le modèle embarqué `multilingual-e5-small` (environ 118 Mo, hors ligne) quand le paquet le contient : bouton **Indexer**, progression et statistiques. Sans modèle dans le paquet, il reste grisé avec sa raison. La compilation CI ne fournit pas le modèle. Voir `docs/RAG.md`, « Moteur local embarqué (ONNX) ».
+- **Node 24.5 sur Android.** `node:sqlite` est natif : le mode RAG « Léger (SQLite FTS5) » est proposé quand le moteur le détecte. Le mode « Jeu-PNJ » (mémoire par entité) est disponible. Le mode « Sémantique » utilise le modèle embarqué `multilingual-e5-small` (environ 118 Mo, hors ligne) quand le paquet le contient : bouton **Indexer**, progression et statistiques. Sans modèle dans le paquet, il reste grisé avec sa raison. La CI télécharge le modèle et l'embarque dans l'APK (section « Modèle sémantique embarqué » ci-dessous). Voir `docs/RAG.md`, « Moteur local embarqué (ONNX) ».
 - **Pas de repli sur le moteur factice dans l'APK.** Si le moteur Node ne démarre pas, l'écran affiche la raison. Le moteur factice (`MockBackend`) ne sert que dans un navigateur (aperçu).
 - **Interrupteur « KV Cache »** : l'option est transmise, mais elle n'a aucun effet tant que le moteur local n'expose pas son cache (voir `docs/KVCACHE.md`).
 - Le proxy n'écoute que sur `127.0.0.1`. Un moteur d'inférence local (par exemple llama.cpp ou Ollama dans Termux) doit tourner séparément ; l'URL amont se règle dans l'application.
@@ -63,6 +63,23 @@ Ce script : copie le moteur Node et le SDK dans `www/nodejs/` (`prepare:node`), 
 Le même enchaînement tourne dans `.github/workflows/android.yml` lorsqu'un tag `android-v*` est poussé (voir « Télécharger l'APK » dans le README principal).
 
 Installation directe : `adb install -r android/app/build/outputs/apk/debug/app-debug.apk`.
+
+## Modèle sémantique embarqué
+
+- **Ce que fait la CI** : le workflow télécharge `Xenova/multilingual-e5-small` (quatre fichiers, environ 118 Mo) avec `app-android/scripts/fetch-model.mjs`, le place dans `app-android/.mar-models/multilingual-e5-small/`, puis le passe à `prepare:node` par `MAR_ONNX_MODEL_SRC`, avec `MAR_REQUIRE_MODEL=1`. Le build échoue si le modèle, le moteur ou transformers manque. Le contrôle final vérifie que l'APK contient le manifeste, les poids et transformers.
+- **Taille attendue** : environ 280 Mo pour l'APK de débogage (estimation). La CI affiche la taille réelle (`ls -lh`) : à reporter ici après le premier build.
+- **Distribution** : GitHub Releases. Google Play limite le module de base à 200 Mo compressés : cette APK dépasse cette limite.
+- **Build local avec le modèle** (après `npm ci` à la racine et dans `app-android/`) :
+
+  ```
+  node app-android/scripts/fetch-model.mjs
+  cd app-android
+  MAR_ONNX_MODEL_SRC="$PWD/.mar-models/multilingual-e5-small" MAR_REQUIRE_MODEL=1 npm run build:android
+  ```
+
+  Sans `MAR_REQUIRE_MODEL=1`, le build continue sans modèle et l'APK reste en recherche par mots.
+- **Prérequis** : `@huggingface/transformers` dans le `package.json` et le `package-lock.json` de la racine, à committer. Sans lui, la CI échoue.
+- **Statut** : l'étape de modèle du workflow n'a pas encore été exécutée sur GitHub Actions. Le chargement sur appareil n'est pas vérifié.
 
 ## Utilisation
 
