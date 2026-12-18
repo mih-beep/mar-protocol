@@ -255,17 +255,19 @@
 
 <dialog id="semantic-dlg">
   <h2 data-i18n="rag.semantic.title">Recherche sémantique</h2>
-  <div class="note" data-i18n="rag.semantic.subtitle">Retrouve les passages par le sens : « budget » trouve « financement annuel ». Les calculs se font sur votre serveur Ollama.</div>
+  <div class="note" data-i18n="rag.semantic.subtitle">Retrouve les passages par le sens : « budget » trouve « financement annuel ». Le calcul se fait sur ce poste.</div>
   <div class="row"><span class="note" data-i18n="rag.semantic.backendLabel">Moteur d’embeddings</span></div>
   <div class="row">
-    <label><input type="radio" name="backend" value="ollama" checked> <span data-i18n="rag.semantic.ollama.option">Ollama (0 Mo · utilise votre serveur)</span></label>
-    <label><input type="radio" name="backend" value="onnx" disabled> <span data-i18n="rag.semantic.onnx.option">Local · ~118 Mo à télécharger</span></label>
-    <div class="note" data-i18n="rag.semantic.onnx.reason">Phase 2 — voir docs/RAG.md</div>
+    <label><input type="radio" name="backend" value="onnx" checked> <span data-i18n="rag.semantic.onnx.option">Local (recommandé) · sur ce poste, sans serveur</span></label>
+    <div class="note" data-i18n="rag.semantic.onnx.info">Modèle : multilingual-e5-small · ~118 Mo · 0 réseau · 384 dim</div>
+    <label><input type="radio" name="backend" value="ollama"> <span data-i18n="rag.semantic.ollama.option">Ollama (avancé) · utilise votre serveur</span></label>
   </div>
-  <div class="row"><label><span data-i18n="rag.semantic.url">Adresse d’Ollama</span> <input id="sem-url" size="32" data-i18n-placeholder="rag.semantic.config.url.placeholder" placeholder="http://127.0.0.1:11434"></label></div>
-  <div class="row"><span class="note" data-i18n="rag.semantic.model">Modèle d’embeddings</span></div>
-  <div class="row" id="sem-models"></div>
-  <div class="row"><label><span data-i18n="rag.semantic.customModel">Autre modèle</span> <input id="sem-model" size="24" data-i18n-placeholder="rag.semantic.config.model.placeholder" placeholder="ex. nomic-embed-text"></label></div>
+  <div id="sem-ollama" hidden>
+    <div class="row"><label><span data-i18n="rag.semantic.url">Adresse d’Ollama</span> <input id="sem-url" size="32" data-i18n-placeholder="rag.semantic.config.url.placeholder" placeholder="http://127.0.0.1:11434"></label></div>
+    <div class="row"><span class="note" data-i18n="rag.semantic.model">Modèle d’embeddings</span></div>
+    <div class="row" id="sem-models"></div>
+    <div class="row"><label><span data-i18n="rag.semantic.customModel">Autre modèle</span> <input id="sem-model" size="24" data-i18n-placeholder="rag.semantic.config.model.placeholder" placeholder="ex. nomic-embed-text"></label></div>
+  </div>
   <div class="row" data-expert><label><span data-i18n="rag.semantic.mode.label">Mode</span> <select id="sem-mode"><option value="hybrid" data-i18n="rag.semantic.mode.hybrid">Mots et sens (recommandé)</option><option value="semantic" data-i18n="rag.semantic.mode.semantic">Sens seul</option></select></label></div>
   <div class="row"><button id="sem-test" data-i18n="rag.semantic.test">Tester</button><button class="primary" id="sem-save" data-i18n="rag.semantic.save">Enregistrer</button><button id="sem-close" data-i18n="rag.semantic.close">Fermer</button></div>
   <div id="sem-msg" class="note" role="status"></div>

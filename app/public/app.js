@@ -406,6 +406,8 @@ const SEM_STATE = {
   'unreachable': 'rag.semantic.state.unreachable',
   'model-missing': 'rag.semantic.state.model-missing',
   'model-changed': 'rag.semantic.state.model-changed',
+  'local-missing': 'rag.semantic.state.local-missing',
+  'engine-missing': 'rag.semantic.state.engine-missing',
   'error': 'rag.semantic.state.error',
 };
 const SEM_JSON = { 'content-type': 'application/json' };
@@ -450,10 +452,13 @@ async function refreshSemantic() {
 async function openSemantic() {
   let st;
   try { st = await api('/api/rag/embeddings/status'); } catch (e) { $('rag-note').textContent = e.message; return; }
+  // Moteur : celui qui est activé, sinon le modèle local (recommandé). Les champs Ollama ne concernent qu'Ollama.
+  setSemBackend(st.backend === 'ollama' ? 'ollama' : 'onnx');
   $('sem-url').value = st.url || st.defaultUrl || '';
-  const preset = SEM_MODELS.includes(st.model) ? st.model : (st.model ? '' : SEM_MODELS[0]);
+  const olModel = st.backend === 'ollama' ? st.model : null;
+  const preset = SEM_MODELS.includes(olModel) ? olModel : (olModel ? '' : SEM_MODELS[0]);
   renderSemModels(preset);
-  $('sem-model').value = st.model && !SEM_MODELS.includes(st.model) ? st.model : '';
+  $('sem-model').value = olModel && !SEM_MODELS.includes(olModel) ? olModel : '';
   $('sem-mode').value = st.mode === 'semantic' ? 'semantic' : 'hybrid';
   semMsg(errText(st.error));
   showSemIndex(st);
@@ -461,7 +466,17 @@ async function openSemantic() {
   $('semantic-dlg').showModal();
   if (st.progress && st.progress.running) watchSemIndex();
 }
-const semConfigBody = (extra) => JSON.stringify({ backend: 'ollama', url: $('sem-url').value.trim(), model: semModel(), ...extra });
+/** Moteur choisi dans le dialogue. Le modèle local est proposé par défaut. */
+const semBackend = () => (document.querySelector('input[name=backend]:checked') || { value: 'onnx' }).value;
+function setSemBackend(b) {
+  const r = document.querySelector(`input[name=backend][value="${b}"]`);
+  if (r) r.checked = true;
+  $('sem-ollama').hidden = b !== 'ollama';
+}
+document.querySelectorAll('input[name=backend]').forEach((r) => { r.onchange = () => setSemBackend(r.value); });
+const semConfigBody = (extra) => JSON.stringify(semBackend() === 'ollama'
+  ? { backend: 'ollama', url: $('sem-url').value.trim(), model: semModel(), ...extra }
+  : { backend: 'onnx', ...extra });
 
 $('open-semantic').onclick = openSemantic;
 $('sem-close').onclick = () => { clearTimeout(semPollTimer); $('semantic-dlg').close(); };

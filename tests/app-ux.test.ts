@@ -83,8 +83,8 @@ test('moteur indisponible refusé avec un message clair ; réglage inconnu refus
   try {
     const intel = await put(url, { rag: 'intelligent' });
     assert.equal(intel.status, 409);
-    // Sémantique : le message dit quoi faire (configurer Ollama), il ne promet plus une sortie « bientôt ».
-    assert.match((await intel.json() as { error: string }).error, /configurez Ollama/);
+    // Sémantique : le message dit quoi faire (activer le modèle local, ou configurer Ollama), il ne promet plus une sortie « bientôt ».
+    assert.match((await intel.json() as { error: string }).error, /activez le modèle local/);
     const jeu = await put(url, { rag: 'jeu' });
     assert.equal(jeu.status, 409);
     assert.match((await jeu.json() as { error: string }).error, /Pour développeurs de jeux/);

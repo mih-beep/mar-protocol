@@ -2,16 +2,21 @@
  * Catalogue des moteurs de recherche proposés à la personne (F.1). En mode débutant : un nom simple, une phrase qui dit ce que
  * le moteur fait de mieux, et une raison claire quand il est indisponible. En mode expert seulement : le nom technique du moteur.
  */
-import type { AppMode, RagChoice } from './settings.js';
+import type { AppMode, RagChoice, SemanticBackend } from './settings.js';
 
-/** État du moteur sémantique. L'interface traduit chaque valeur par sa clé `rag.semantic.state.<valeur>`. */
-export type SemanticState = 'ready' | 'not-configured' | 'unreachable' | 'model-missing' | 'model-changed' | 'error';
+/**
+ * État du moteur sémantique. L'interface traduit chaque valeur par sa clé `rag.semantic.state.<valeur>`.
+ * `local-missing` : le modèle local n'est pas installé sur ce poste. `engine-missing` : le moteur local (paquet) manque.
+ */
+export type SemanticState = 'ready' | 'not-configured' | 'unreachable' | 'model-missing' | 'model-changed' | 'local-missing' | 'engine-missing' | 'error';
 
 export interface RagEnvironment {
   /** Le moteur Classique (SQLite FTS5) peut-il être ouvert ici ? */
   hasSqlite: boolean;
-  /** Le moteur sémantique est-il configuré et validé (Ollama a répondu à un test) ? */
+  /** Le moteur sémantique est-il activé et validé (le modèle local répond, ou Ollama a répondu à un test) ? */
   semanticReady?: boolean;
+  /** Moteur d'embeddings activé, pour le texte expert. */
+  semanticBackend?: SemanticBackend;
   /** État détaillé du moteur sémantique, pour expliquer pourquoi il est indisponible. */
   semanticState?: SemanticState;
   /** Nom du plugin MAR_RAG_Interface branché (MAR_APP_RAG), s'il existe. */
@@ -40,10 +45,12 @@ const DEFINITIONS: Record<RagChoice, RagDefinition> = {
   },
   intelligent: {
     label: 'Sémantique',
-    help: 'Comprend le sens : « budget » retrouve « financement annuel ». Utilise votre serveur Ollama.',
+    help: 'Comprend le sens : « budget » retrouve « financement annuel ». Calcul sur ce poste, sans serveur, avec le modèle local.',
     available: (env) => env.semanticReady === true,
-    unavailableReason: "La recherche sémantique n'est pas prête : configurez Ollama d'abord.",
-    engine: () => 'Embeddings Ollama · index JSONL · fusion RRF avec la recherche par mots',
+    unavailableReason: "La recherche sémantique n'est pas activée : activez le modèle local (recommandé) ou configurez Ollama.",
+    engine: (env) => (env.semanticBackend === 'ollama'
+      ? 'Embeddings Ollama · index JSONL · fusion RRF avec la recherche par mots'
+      : 'Modèle local multilingual-e5-small (ONNX, hors ligne) · index JSONL · fusion RRF avec la recherche par mots'),
     expertNote: 'Index dans rag/embeddings. Chaque passage est relu et vérifié dans la mémoire scellée avant envoi.',
   },
   jeu: {

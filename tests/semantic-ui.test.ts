@@ -47,17 +47,31 @@ test('Sémantique : « Ollama » n’est jamais traduit', () => {
   }
 });
 
-test('Sémantique : ONNX grisé, avec la raison « Phase 2 — voir docs/RAG.md » dans les deux langues', () => {
-  assert.match(DICT.fr['rag.semantic.onnx.reason'], /Phase 2/);
-  assert.match(DICT.fr['rag.semantic.onnx.reason'], /docs\/RAG\.md/);
-  assert.match(DICT.en['rag.semantic.onnx.reason'], /Phase 2/);
-  assert.match(DICT.en['rag.semantic.onnx.reason'], /docs\/RAG\.md/);
-  assert.match(INDEX_HTML, /name="backend" value="onnx" disabled/, 'la radio ONNX ne peut pas être choisie');
+test('Sémantique : le modèle local est coché par défaut, Ollama est une option avancée', () => {
+  assert.match(INDEX_HTML, /name="backend" value="onnx" checked/, 'le modèle local est le choix par défaut');
+  assert.doesNotMatch(INDEX_HTML, /name="backend" value="onnx" disabled/, 'la radio locale est utilisable');
+  assert.doesNotMatch(INDEX_HTML, /name="backend" value="ollama" checked/);
+  assert.match(DICT.fr['rag.semantic.onnx.option'], /recommandé/);
+  assert.match(DICT.en['rag.semantic.onnx.option'], /recommended/);
+  assert.match(DICT.fr['rag.semantic.onnx.info'], /Modèle : multilingual-e5-small · ~118 Mo · 0 réseau · 384 dim/);
+  assert.match(DICT.fr['rag.semantic.ollama.option'], /avancé/);
+  for (const lang of ['fr', 'en'] as const) {
+    assert.doesNotMatch(Object.values(DICT[lang]).join('\n'), /Phase 2/, `plus aucune mention de la phase 2 (${lang})`);
+  }
+});
+
+test('Sémantique : les états « modèle absent » et « moteur absent » disent quoi faire, dans les deux langues', () => {
+  for (const k of ['rag.semantic.state.local-missing', 'rag.semantic.state.engine-missing']) {
+    assert.match(DICT.fr[k], /docs\/RAG\.md/, `${k} renvoie à la documentation`);
+    assert.match(DICT.en[k], /docs\/RAG\.md/);
+    assert.match(DICT.fr[k], /Ollama/, `${k} propose l’option de secours`);
+  }
 });
 
 test('Sémantique : le dialogue de configuration et son bouton d’ouverture sont dans la page', () => {
   assert.match(INDEX_HTML, /<dialog id="semantic-dlg"/);
   assert.match(INDEX_HTML, /id="open-semantic"/);
+  assert.match(INDEX_HTML, /id="sem-ollama" hidden/, 'les champs Ollama ne s’affichent que pour Ollama');
   for (const id of ['sem-url', 'sem-model', 'sem-test', 'sem-save', 'sem-index-go', 'sem-prog', 'sem-stats']) {
     assert.match(INDEX_HTML, new RegExp(`id="${id}"`), `élément absent : ${id}`);
   }

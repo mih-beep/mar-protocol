@@ -19,10 +19,11 @@ import { MAROllama, MARContentStore, MARStorage, marExportArchive, marVerifyArch
 import * as fs from 'node:fs';
 import { ModelLibrary, ModelError } from './models.js';
 import { SESSION_RE, assertNewSession, SessionNameError, byCodepoint } from '../src/portable.js';
-import { SettingsError, defaultSettings, parseSettingsPatch, readSettings, savedRagChoice, writeSettings, type AppSettings, type OllamaEmbedSettings, type SemanticMode } from './settings.js';
+import { SettingsError, defaultSettings, parseSettingsPatch, readSettings, savedRagChoice, writeSettings, type AppSettings, type OllamaEmbedSettings, type SemanticBackend, type SemanticMode } from './settings.js';
 import { ragOptions, resolveRag, ragUnavailableReason, type RagEnvironment, type SemanticState } from './rag-catalog.js';
 import { MAREmbeddingsOllama, normalizeOllamaUrl } from '../src/embeddings-ollama.js';
-import { MAREmbeddingsError } from '../src/embeddings.js';
+import { MAREmbeddingsOnnx } from '../src/embeddings-onnx.js';
+import { MAREmbeddingsError, type MAREmbeddings } from '../src/embeddings.js';
 import { MARVectorStore, MARVectorStoreError } from '../src/vector-store.js';
 import { MARSemanticRag, type IndexResult } from '../src/rag-semantic.js';
 import { MARStatsLog, aggregate, tourFromTurn, STATS_RANGES, WORDS_PER_TOKEN, type StatsRange, type MARStatsTourView } from '../src/stats.js';
@@ -45,6 +46,8 @@ export interface AppOptions {
   proxyApiKey?: string;
   /** Mode Auto-Intelligent : propose la fenêtre de chaque tour (le curseur, s'il est touché, l'emporte). */
   autoWindow?: boolean;
+  /** Dossier du modèle sémantique local (celui qui contient manifest.json). Défaut : <dataDir>/models/multilingual-e5-small. */
+  onnxModelDir?: string;
 }
 
 /** Politique de la page et de son script : aucun script inline, le script vient de 'self' (/app.js). */
@@ -95,6 +98,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
     return { code: 'embed-unknown', error: (err as Error)?.message ?? 'erreur inconnue' };
   };
   const vectorStore = new MARVectorStore({ dir: path.join(opts.dataDir, 'rag', 'embeddings') });
+  const onnxModelDir = opts.onnxModelDir ?? path.join(opts.dataDir, 'models', 'multilingual-e5-small');
   let semanticReady = false;
   let semanticValidation: EmbedErrorView | undefined;
   let semanticFingerprint: string | undefined;
@@ -102,22 +106,36 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
   let engines: { only: MARSemanticRag; hybrid: MARSemanticRag } | undefined;
   let indexJob: { running: boolean; done: number; total: number; result?: IndexResult; error?: EmbedErrorView } = { running: false, done: 0, total: 0 };
   const semanticConfig = (): OllamaEmbedSettings | undefined => settings.semantic?.ollama;
+  /** Moteur d'embeddings activé : celui qui a été choisi et enregistré. Sans choix : aucun (rien n'est activé d'office). */
+  const activeBackend = (): SemanticBackend | undefined => {
+    const s = settings.semantic;
+    if (s?.backend === 'onnx') return 'onnx';
+    if (s?.ollama) return 'ollama'; // un réglage ancien (Ollama seul, sans moteur choisi) reste Ollama
+    return undefined;
+  };
   const semanticEngine = (): MARSemanticRag | undefined => (engines === undefined ? undefined : settings.semantic?.mode === 'semantic' ? engines.only : engines.hybrid);
-  const buildEngines = (cfg: OllamaEmbedSettings, timeoutMs?: number) => {
-    const embeddings = new MAREmbeddingsOllama({ url: cfg.url, model: cfg.model, ...(timeoutMs ? { timeoutMs } : {}) });
+  const buildEngines = (embeddings: MAREmbeddings) => {
     const only = new MARSemanticRag({ embeddings, storage: vectorStore, store });
     const hybrid = classique ? new MARSemanticRag({ embeddings, storage: vectorStore, store, hybrid: classique }) : only;
     engines = { only, hybrid };
   };
+  const ollamaEmbeddings = (cfg: OllamaEmbedSettings, timeoutMs?: number): MAREmbeddings =>
+    new MAREmbeddingsOllama({ url: cfg.url, model: cfg.model, ...(timeoutMs ? { timeoutMs } : {}) });
+  const onnxEmbeddings = (): MAREmbeddings => new MAREmbeddingsOnnx({ modelDir: onnxModelDir });
   const currentError = (): EmbedErrorView | undefined => {
     if (semanticValidation) return semanticValidation;
     const e = semanticEngine()?.lastError;
     return e ? { code: `embed-${e.code}`, error: e.message } : undefined;
   };
   const stateOfCode = (code: string): SemanticState =>
-    code === 'embed-unreachable' || code === 'embed-timeout' ? 'unreachable' : code === 'embed-model-missing' ? 'model-missing' : code === 'embed-model-changed' ? 'model-changed' : 'error';
+    code === 'embed-unreachable' || code === 'embed-timeout' ? 'unreachable'
+      : code === 'embed-model-missing' ? 'model-missing'
+        : code === 'embed-model-changed' ? 'model-changed'
+          : code === 'embed-model-not-bundled' || code === 'embed-model-files-missing' ? 'local-missing'
+            : code === 'embed-engine-unavailable' || code === 'embed-load-failed' ? 'engine-missing'
+              : 'error';
   const semanticStateNow = (): SemanticState => {
-    if (!semanticConfig()) return 'not-configured';
+    if (!activeBackend()) return 'not-configured';
     if (!semanticReady) return stateOfCode(semanticValidation?.code ?? 'embed-unreachable');
     const e = currentError();
     return e ? stateOfCode(e.code) : 'ready';
@@ -126,23 +144,27 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
   const semanticStatus = async () => {
     const cfg = semanticConfig();
     const eng = semanticEngine();
+    const backend = activeBackend() ?? null;
     const base = {
-      configured: cfg !== undefined, backend: 'ollama', url: cfg?.url ?? null, model: cfg?.model ?? null, defaultUrl: defaultOllamaUrl(),
+      configured: backend !== null, backend, url: backend === 'ollama' ? (cfg?.url ?? null) : null,
+      model: backend === 'onnx' ? 'multilingual-e5-small' : (backend === 'ollama' ? (cfg?.model ?? null) : null), defaultUrl: defaultOllamaUrl(),
       mode: settings.rag === 'intelligent' ? (settings.semantic?.mode ?? 'hybrid') : 'fts5',
       available: semanticReady, state: semanticStateNow(), dimensions: semanticDimensions ?? null, fingerprint: semanticFingerprint ?? null,
       progress: { running: indexJob.running, done: indexJob.done, total: indexJob.total },
       lastIndex: indexJob.result ?? null, lastIndexError: indexJob.error ?? null,
       error: currentError() ?? null, lastSearch: eng?.lastSearch ?? null,
     };
-    if (!cfg || !eng) return { ...base, indexed: 0, invalid: null };
+    if (!eng) return { ...base, indexed: 0, invalid: null };
     const idx = await eng.status(store.tabs(), semanticFingerprint);
     return { ...base, indexed: idx.indexed, invalid: idx.invalid ? 'model-changed' : null };
   };
-  // Au démarrage : si une configuration Ollama existe et répond à un test, le moteur est proposé. Sans choix enregistré, le
-  // mode devient « hybride » en mémoire seulement (rien n'est écrit au démarrage). Sinon : mots, sans aucune erreur.
-  if (semanticConfig()) {
+  // Au démarrage, seul un moteur déjà ACTIVÉ est revalidé : le modèle local n'est jamais chargé pour qui ne l'a pas choisi.
+  // Si le moteur répond, il est proposé ; sans choix enregistré, le mode devient « hybride » en mémoire seulement (rien n'est
+  // écrit au démarrage). Sinon : mots, sans aucune erreur affichée au démarrage.
+  const startup = activeBackend();
+  if (startup === 'onnx' || (startup === 'ollama' && semanticConfig())) {
     try {
-      buildEngines(semanticConfig()!, 10_000);
+      buildEngines(startup === 'onnx' ? onnxEmbeddings() : ollamaEmbeddings(semanticConfig()!, 10_000));
       const fp = await engines!.only.fingerprint();
       semanticReady = true;
       semanticFingerprint = fp.fingerprint;
@@ -153,7 +175,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
     }
   }
 
-  const ragEnv = (): RagEnvironment => ({ hasSqlite: classique !== undefined, pluginName, semanticReady, semanticState: semanticStateNow() });
+  const ragEnv = (): RagEnvironment => ({ hasSqlite: classique !== undefined, pluginName, semanticReady, semanticBackend: activeBackend(), semanticState: semanticStateNow() });
   /** Moteur effectif, relu à chaque question : un changement de réglage vaut sans redémarrage, proxy compris. */
   const resolved = () => resolveRag(settings.rag, ragEnv());
   const ragRouter: MAR_RAG_Interface = {
@@ -337,23 +359,30 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
       }
       if (method === 'POST' && url.pathname === '/api/rag/embeddings/config') {
         const body = await readJson(req);
-        if (body.backend !== 'ollama') {
-          return body.backend === 'onnx'
-            ? send(res, 409, { error: 'Le moteur local n’est pas encore disponible dans cette version.', code: 'embed-engine-unavailable' })
-            : send(res, 400, { error: 'Moteur d’embeddings inconnu.', code: 'embed-backend-unknown' });
+        if (body.backend !== 'onnx' && body.backend !== 'ollama') {
+          return send(res, 400, { error: 'Moteur d’embeddings inconnu.', code: 'embed-backend-unknown' });
         }
         try {
-          const cfg: OllamaEmbedSettings = {
-            url: normalizeOllamaUrl(typeof body.url === 'string' ? body.url : ''),
-            model: typeof body.model === 'string' ? body.model.trim() : '',
-          };
-          if (cfg.model === '') throw new MAREmbeddingsError('indiquez le nom du modèle d’embeddings (par exemple nomic-embed-text)', 'model-missing', { model: '' });
-          const fp = await new MAREmbeddingsOllama({ ...cfg, timeoutMs: 10_000 }).describe();
+          // Modèle local : il doit être présent, complet, et son moteur doit démarrer. Ollama : une adresse et un modèle, testés.
+          let cfg: OllamaEmbedSettings | undefined;
+          let embeddings: MAREmbeddings;
+          if (body.backend === 'onnx') {
+            embeddings = onnxEmbeddings();
+          } else {
+            cfg = {
+              url: normalizeOllamaUrl(typeof body.url === 'string' ? body.url : ''),
+              model: typeof body.model === 'string' ? body.model.trim() : '',
+            };
+            if (cfg.model === '') throw new MAREmbeddingsError('indiquez le nom du modèle d’embeddings (par exemple nomic-embed-text)', 'model-missing', { model: '' });
+            embeddings = ollamaEmbeddings(cfg, 10_000);
+          }
+          const fp = await embeddings.describe();
           if (body.dryRun === true) return send(res, 200, { ok: true, fingerprint: fp.fingerprint, dimensions: fp.dimensions });
-          const next: AppSettings = { ...settings, semantic: { mode: settings.semantic?.mode ?? 'hybrid', ollama: cfg } };
+          const keptOllama = cfg ?? settings.semantic?.ollama;
+          const next: AppSettings = { ...settings, semantic: { mode: settings.semantic?.mode ?? 'hybrid', backend: body.backend, ...(keptOllama ? { ollama: keptOllama } : {}) } };
           try { await saveSettings(next); } catch (err) { const h = humanError(err, { dir: opts.dataDir }); return send(res, 500, { error: h.message, kind: h.kind, params: { dir: ` (${opts.dataDir})` } }); }
           settings = next;
-          buildEngines(cfg);
+          buildEngines(body.backend === 'onnx' ? embeddings : ollamaEmbeddings(cfg!));
           semanticReady = true;
           semanticFingerprint = fp.fingerprint;
           semanticDimensions = fp.dimensions;
@@ -365,7 +394,7 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         }
       }
       if (method === 'POST' && url.pathname === '/api/rag/embeddings/index') {
-        if (!engines || !semanticReady) return send(res, 409, { error: 'Configurez d’abord Ollama.', code: 'embed-not-configured' });
+        if (!engines || !semanticReady) return send(res, 409, { error: 'Activez d’abord la recherche sémantique.', code: 'embed-not-configured' });
         if (indexJob.running) return send(res, 409, { error: 'Une indexation est déjà en cours.', code: 'embed-index-busy' });
         indexJob = { running: true, done: 0, total: 0 };
         void engines.hybrid.indexAll(store, store.tabs(), (p) => { indexJob = { ...indexJob, done: p.done, total: p.total }; })
@@ -389,9 +418,10 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
         if (requested === 'fts5') {
           next = { ...settings, rag: 'classique' };
         } else {
-          if (!semanticReady || !semanticConfig()) return send(res, 409, { error: 'Configurez d’abord Ollama.', code: 'embed-not-configured' });
+          const backend = activeBackend();
+          if (!semanticReady || backend === undefined) return send(res, 409, { error: 'Activez d’abord la recherche sémantique.', code: 'embed-not-configured' });
           const semMode = requested as SemanticMode;
-          next = { ...settings, rag: 'intelligent', semantic: { mode: semMode, ...(semanticConfig() ? { ollama: semanticConfig()! } : {}) } };
+          next = { ...settings, rag: 'intelligent', semantic: { mode: semMode, backend, ...(semanticConfig() ? { ollama: semanticConfig()! } : {}) } };
         }
         try { await saveSettings(next); } catch (err) { const h = humanError(err, { dir: opts.dataDir }); return send(res, 500, { error: h.message, kind: h.kind, params: { dir: ` (${opts.dataDir})` } }); }
         settings = next;
@@ -648,6 +678,7 @@ async function main() {
     ollamaUrl: process.env.OLLAMA_URL ?? 'http://localhost:11434',
     windowSize: assertWindowSize(windowFromEnv()),
     rag: await ragFromEnv(),
+    onnxModelDir: process.env.MAR_ONNX_MODEL_DIR || undefined,
     hmacKey: process.env.MAR_HMAC_KEY,
     proxyApiKey: process.env.MAR_PROXY_UPSTREAM ? (process.env.MAR_UPSTREAM_API_KEY ?? process.env.OPENAI_API_KEY) : undefined, // sans API cible choisie, le proxy vise Ollama : aucune clé à envoyer
     proxyUpstream: process.env.MAR_PROXY_UPSTREAM,

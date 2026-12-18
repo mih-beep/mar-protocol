@@ -14,6 +14,10 @@ export type RagChoice = (typeof RAG_CHOICES)[number];
 export const SEMANTIC_MODES = ['hybrid', 'semantic'] as const;
 export type SemanticMode = (typeof SEMANTIC_MODES)[number];
 
+/** Moteur d'embeddings : le modèle local embarqué (défaut recommandé) ou un serveur Ollama (option avancée). */
+export const SEMANTIC_BACKENDS = ['onnx', 'ollama'] as const;
+export type SemanticBackend = (typeof SEMANTIC_BACKENDS)[number];
+
 /** Serveur Ollama qui calcule les embeddings (pas de secret : une adresse et un nom de modèle). */
 export interface OllamaEmbedSettings {
   url: string;
@@ -23,8 +27,8 @@ export interface OllamaEmbedSettings {
 export interface AppSettings {
   mode: AppMode;
   rag: RagChoice;
-  /** Recherche sémantique : mode (hybride ou sémantique seul) et serveur d'embeddings. Absent tant que rien n'est configuré. */
-  semantic?: { mode: SemanticMode; ollama?: OllamaEmbedSettings };
+  /** Recherche sémantique : mode (hybride ou sémantique seul), moteur choisi, serveur Ollama si ce moteur-là est utilisé. Absent tant que rien n'est activé. */
+  semantic?: { mode: SemanticMode; backend?: SemanticBackend; ollama?: OllamaEmbedSettings };
 }
 
 /** Erreur de réglage refusé (valeur inconnue, champ inattendu) : le message est destiné à la personne. */
@@ -68,8 +72,11 @@ export async function readSettings(file: string, defaults: AppSettings): Promise
   const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
   const sem = (typeof r.semantic === 'object' && r.semantic !== null ? r.semantic : undefined) as Record<string, unknown> | undefined;
   const ollama = (sem && typeof sem.ollama === 'object' && sem.ollama !== null ? sem.ollama : undefined) as Record<string, unknown> | undefined;
+  // Réglage ancien (Ollama seul, sans moteur choisi) : il reste Ollama. Sans rien : pas de moteur choisi.
+  const backend = (SEMANTIC_BACKENDS as readonly unknown[]).includes(sem?.backend) ? (sem?.backend as SemanticBackend) : (ollama ? 'ollama' : undefined);
   const semantic = sem ? {
     mode: (SEMANTIC_MODES as readonly unknown[]).includes(sem.mode) ? (sem.mode as SemanticMode) : 'hybrid' as SemanticMode,
+    ...(backend ? { backend } : {}),
     ...(ollama && typeof ollama.url === 'string' && typeof ollama.model === 'string' ? { ollama: { url: ollama.url, model: ollama.model } } : {}),
   } : undefined;
   return {
