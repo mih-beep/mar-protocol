@@ -216,6 +216,8 @@ test('recherche sémantique absente : refus clair, jamais un faux « activé »'
 
 test('RAG Android : le mode sémantique suit le modèle embarqué ; libellés de l\'index sans jargon', () => {
   assert.equal(ragOptions({ nodeVersion: '24.5.0', sqliteFts: true, embeddings: true })[1].enabled, true);
+  // Repli : sans le modèle dans le paquet, la demande « Sémantique » retombe sur la recherche par mots (FTS5), jamais sur un mode grisé.
+  assert.equal(effectiveRag('semantic', { nodeVersion: '24.5.0', sqliteFts: true, embeddings: false }), 'light');
   assert.match(ragOptions({ nodeVersion: '24.5.0', sqliteFts: true, embeddings: false })[1].reason!, /recherche par mots/);
   assert.equal(indexSummary({ indexed: 0, invalid: false, bytes: 0 }), "Rien n'est encore indexé. Cliquez sur « Indexer ».");
   assert.equal(indexSummary({ indexed: 12, invalid: false, bytes: 2 * 1048576 }), '12 passage(s) indexé(s) · 2.0 Mo sur ce téléphone');
