@@ -2,7 +2,7 @@
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les versions suivent le [versionnement sémantique](https://semver.org/lang/fr/).
 
-## [Non publié] — 4.1.0 (recherche sémantique)
+## [4.1.0] — 2026-12-18
 
 ### Sémantique ONNX embarqué
 - Modèle local `multilingual-e5-small` (environ 118 Mo, ONNX quantifié q8, 384 dimensions, hors ligne) : moteur sémantique par défaut, sur le bureau et dans l'APK. Ollama reste possible, en option avancée.
@@ -26,7 +26,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les ver
 ### Non modifié
 - Le module `src/rag-local.ts` (FTS5) n'a pas changé. Le SDK reste en 4.0.0.
 
-## [Non publié] — 4.0.0 en préparation
+## [4.0.0] — 2026-12-17
 
 ### Modifié (format : rupture pour les lecteurs antérieurs à 4.0.0)
 - Les nouveaux fichiers `.mar` portent `integrityVersion: 4`. L'empreinte globale couvre désormais chaque champ sémantique du manifeste : `sessions[].head.depth`, `sessions[].linked`, `media[].mime`, `media[].name`. Auparavant ces champs pouvaient être modifiés sans alerte.
