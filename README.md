@@ -187,6 +187,10 @@ git tag -a desktop-v0.1 -m "Application de bureau de test" && git push origin de
 
 Status: the desktop workflow has not run yet.
 
+#### iOS: not officially supported
+
+The Capawesome Node plugin does support iOS, through Swift Package Manager, so a port is technically possible. It is not provided here. Distributing on iOS means the App Store: USD 99 a year, Apple's review, a justification for embedding a Node runtime, and no simple installation like the Android APK (testers need a developer account or TestFlight). No Apple developer account has been created. The decision: Android and desktop are enough for now. iOS forks are welcome: the protocol specification is enough to write a compatible client. See [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
 #### Browser extension: MAR Observer (experimental, observation only)
 
 `extension/` is a Manifest V3 extension. It observes the last question and answer on claude.ai, chatgpt.com and gemini.google.com once the answer is complete, and seals each exchange in a SHA-256 hash chain kept in the browser. It sends nothing, rewrites no request, and does not reduce tokens or quotas. The chain is unsigned: it shows that the journal was not changed, not who wrote it. Its page selectors are unverified and it has not been run in a real browser. Verify an export outside the browser with `node extension/tools/verify-journal.mjs <file>`. Details and limits: [extension/README.md](extension/README.md).

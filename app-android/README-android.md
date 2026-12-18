@@ -92,6 +92,16 @@ adb logcat | grep "\[MAR\]"
 
 Les lignes de l'app commencent par `[MAR]` (par exemple `[MAR] start: appel de Nodejs.start()`). Le filtre porte sur ce texte, pas sur un tag : les messages de la page passent par le canal de console du WebView, dont le tag dépend de sa version. `adb logcat -s MAR:*` ne capte donc rien. Le journal natif du plugin Node n'est pas filtré par ce motif : gardez `adb logcat` complet si vous le cherchez.
 
+## iOS — non supporté officiellement
+
+Le plugin `@capawesome/capacitor-nodejs` supporte iOS (Swift Package Manager, JIT désactivé, simulateur arm64 seul). Un portage est donc techniquement possible, mais il n'est pas fourni ici :
+
+- la distribution iOS passe par l'App Store : 99 $ par an, revue d'Apple, justification de l'exécution d'un runtime Node embarqué ;
+- pas d'installation de test directe comme l'APK : les testeurs ont besoin d'un compte développeur ou de TestFlight ;
+- aucun compte développeur Apple n'a été créé, et le dépôt ne contient pas de projet `ios/`.
+
+Décision : Android et desktop suffisent pour l'instant. Les forks iOS sont bienvenus : le protocole est décrit dans [../docs/PROTOCOL.md](../docs/PROTOCOL.md), et la spécification suffit pour écrire un client compatible.
+
 ## Architecture
 
 ```

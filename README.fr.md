@@ -188,6 +188,10 @@ git tag -a desktop-v0.1 -m "Application de bureau de test" && git push origin de
 
 État : le workflow desktop n'a pas encore été exécuté.
 
+#### iOS : non officiellement supporté
+
+Le plugin Node de Capawesome supporte iOS (via Swift Package Manager) : un portage est donc techniquement possible. Il n'est pas fourni ici. Distribuer sur iOS passe par l'App Store : 99 $ par an, la revue d'Apple, la justification de l'exécution d'un runtime Node embarqué, et pas d'installation simple comme l'APK Android (les testeurs ont besoin d'un compte développeur ou de TestFlight). Aucun compte développeur Apple n'a été créé. Décision : Android et desktop suffisent pour l'instant. Les forks iOS sont bienvenus : la spécification du protocole suffit pour écrire un client compatible. Voir [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
 #### Extension navigateur : MAR Observateur (expérimentale, observation seule)
 
 `extension/` est une extension Manifest V3. Elle observe la dernière question et réponse de claude.ai, chatgpt.com et gemini.google.com une fois la réponse terminée, et scelle chaque échange dans une chaîne de hachages SHA-256 conservée dans le navigateur. Elle n'envoie rien, ne réécrit aucune requête et ne réduit ni les tokens ni les quotas. La chaîne n'est pas signée : elle montre qu'un journal n'a pas été modifié, pas qui l'a écrit. Ses sélecteurs de page ne sont pas vérifiés et elle n'a pas tourné dans un vrai navigateur. Vérifiez un export hors navigateur avec `node extension/tools/verify-journal.mjs <fichier>`. Détails et limites : [extension/README.md](extension/README.md).
