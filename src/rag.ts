@@ -51,6 +51,14 @@ export interface ContextToken {
   text: string;
   role?: MARRagRole;
   ref?: MARRagRef;
+  /**
+   * Extrait d'un message scellé : `text` est le morceau situé à `offset` (en caractères) de longueur `length` dans le message
+   * de `ref`. Sans `span`, `text` doit être le message entier. Utilisé par le RAG sémantique (chunks). Un extrait sans `ref`
+   * est toujours refusé : il ne peut pas être vérifié.
+   */
+  span?: { offset: number; length: number };
+  /** Scores de classement, pour l'audit (rapport RAG). MAR les transmet sans les interpréter. */
+  scores?: { bm25Rank?: number; cosine?: number; combined?: number };
 }
 
 /** Accès en lecture au contenu scellé : un RAG peut s'en servir pour s'indexer (voir `sealedItems`). */
@@ -160,6 +168,7 @@ export function verifyContextTokens(store: MARStore, tokens: readonly ContextTok
   const chains = new Map<string, string | null>(); // onglet -> raison de l'échec, ou null si la chaîne est valide
   for (const t of tokens) {
     if (typeof t?.text !== 'string' || t.text.length === 0) { rejected.push({ token: t, reason: 'passage vide ou mal formé' }); continue; }
+    if (t.span !== undefined && t.ref === undefined) { rejected.push({ token: t, reason: 'extrait sans référence : impossible à vérifier' }); continue; }
     if (t.ref === undefined) {
       if (opts.allowUnverified) accepted.push({ ...t, role: t.role ?? 'user', verified: false });
       else rejected.push({ token: t, reason: 'sans référence : impossible à vérifier' });
@@ -188,6 +197,20 @@ export function verifyContextTokens(store: MARStore, tokens: readonly ContextTok
     if (typeof batch === 'string') { rejected.push({ token: t, reason: batch }); continue; }
     const sealed = batch[index];
     if (!sealed) { rejected.push({ token: t, reason: 'index hors du lot scellé' }); continue; }
+    if (t.span !== undefined) {
+      // Extrait : son texte doit être exactement le morceau du message scellé à cette position.
+      const { offset, length } = t.span;
+      if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length <= 0 || offset + length > sealed.text.length) {
+        rejected.push({ token: t, reason: 'extrait hors du message scellé' }); continue;
+      }
+      if (sealed.text.slice(offset, offset + length) !== t.text) { rejected.push({ token: t, reason: 'extrait différent du message scellé' }); continue; }
+      if (t.role !== undefined && t.role !== sealed.role) { rejected.push({ token: t, reason: 'rôle différent du message scellé' }); continue; }
+      accepted.push({
+        text: t.text, role: sealed.role, ref: sealed.ref, verified: true, span: { offset, length },
+        ...(sealed.source ? { source: sealed.source } : {}), ...(t.scores ? { scores: t.scores } : {}),
+      });
+      continue;
+    }
     if (sealed.text !== t.text) { rejected.push({ token: t, reason: 'texte différent du message scellé' }); continue; }
     if (t.role !== undefined && t.role !== sealed.role) { rejected.push({ token: t, reason: 'rôle différent du message scellé' }); continue; }
     accepted.push({ text: sealed.text, role: sealed.role, ref: sealed.ref, verified: true, ...(sealed.source ? { source: sealed.source } : {}) });
@@ -221,6 +244,8 @@ export interface MARRagReport {
   unverified: number;
   rejected: { reason: string; text: string }[];
   budgetTokens: number;
+  /** Scores des passages gardés, quand le RAG en fournit (audit). Absent sinon. */
+  scores?: ({ ref: MARRagRef } & NonNullable<ContextToken['scores']>)[];
 }
 
 /** Réglage du préfixe stable (voir `MARContextRequest.stablePrefix`). */
@@ -375,6 +400,7 @@ export async function marBuildContext(req: MARContextRequest): Promise<MARBuiltC
     .filter((p) => !(p.ref && present.has(`${p.ref.checkpointHash}:${p.ref.index}`)))
     .map((p) => { const m = asChat({ role: p.role, text: p.text, source: p.source }); return { ...p, text: m.content, chat: m }; });
   const kept = fitToBudget(fresh, ragBudget);
+  const scores = kept.filter((p) => p.scores && p.ref).map((p) => ({ ref: p.ref as MARRagRef, ...p.scores }));
   return {
     messages: [...stable.map(asChat), ...kept.map((p) => p.chat), ...recent.map(asChat)],
     stableCount: stable.length,
@@ -383,7 +409,8 @@ export async function marBuildContext(req: MARContextRequest): Promise<MARBuiltC
       verified: kept.filter((p) => p.verified).length,
       unverified: kept.filter((p) => !p.verified).length,
       rejected: checked.rejected.map((r) => ({ reason: r.reason, text: String(r.token?.text ?? '').slice(0, 80) })),
-      budgetTokens: ragBudget
+      budgetTokens: ragBudget,
+      ...(scores.length > 0 ? { scores } : {})
     }
   };
 }
