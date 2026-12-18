@@ -2,7 +2,8 @@ name: Android APK
 
 # Compile l'APK de débogage quand un tag android-v* est poussé, puis le joint à la release de ce tag.
 # Version de test : l'APK n'est pas signé pour une diffusion.
-# État : exécuté sur android-v0.7, compilation verte. L'APK n'a pas été testé sur un appareil.
+# Le modèle sémantique (multilingual-e5-small) est téléchargé pendant le build puis embarqué : le build échoue s'il manque.
+# État : android-v0.7 compilé sur ce workflow, sans modèle. L'étape de modèle n'a pas encore été exécutée sur GitHub Actions.
 
 on:
   push:
@@ -15,7 +16,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
@@ -45,6 +46,10 @@ jobs:
           fi
           npm run build
 
+      # Diagnostic : doublons éventuels des paquets ONNX dans l'arbre (la copie à plat en garde un seul). Non bloquant.
+      - name: Diagnostic des paquets ONNX
+        run: npm ls --all onnxruntime-web onnxruntime-common onnxruntime-node @huggingface/transformers || true
+
       # Journal du moteur et démarrage Node (logique pure) : échoue vite, avant la compilation Gradle.
       - name: Tests du journal et du démarrage du moteur
         run: node --import tsx --test app-android/test/journal.test.ts
@@ -59,6 +64,20 @@ jobs:
             npm install
           fi
 
+      # Modèle sémantique (Xenova/multilingual-e5-small, q8) : téléchargé depuis Hugging Face, commit affiché dans le journal.
+      # Le script ne retélécharge pas un fichier dont l'empreinte LFS correspond déjà ; la clé de cache suit le script.
+      - name: Restaurer le cache du modèle
+        uses: actions/cache@v4
+        with:
+          path: app-android/.mar-models
+          key: mar-model-multilingual-e5-small-q8-${{ hashFiles('app-android/scripts/fetch-model.mjs') }}
+          restore-keys: |
+            mar-model-multilingual-e5-small-q8-
+
+      - name: Télécharger le modèle multilingual-e5-small
+        working-directory: app-android
+        run: node scripts/fetch-model.mjs
+
       # android/ n'est pas versionné : il est généré ici lorsqu'il manque.
       - name: Générer la plateforme Android si elle manque
         working-directory: app-android
@@ -67,12 +86,50 @@ jobs:
             npx cap add android
           fi
 
+      # Le modèle est copié dans www/nodejs/ (MAR_ONNX_MODEL_SRC) ; MAR_REQUIRE_MODEL=1 fait échouer le build s'il manque.
+      - name: Préparer le moteur et le modèle embarqués
+        working-directory: app-android
+        env:
+          MAR_ONNX_MODEL_SRC: ${{ github.workspace }}/app-android/.mar-models/multilingual-e5-small
+          MAR_REQUIRE_MODEL: "1"
+        run: npm run prepare:node
+
+      # Contrôle du dossier copié : manifeste et SHA-256, résolution de transformers, avertissements de diagnostic.
+      - name: Vérifier le moteur copié
+        working-directory: app-android
+        run: node scripts/verify-engine.mjs www/nodejs
+
+      # Test réel du moteur ONNX sur le modèle copié. Ce test est ignoré s'il ne trouve pas le modèle : le contrôle exige « pass 1 ».
+      - name: Test réel du moteur ONNX (hôte Linux)
+        env:
+          MAR_ONNX_MODEL_DIR: ${{ github.workspace }}/app-android/www/nodejs/models/multilingual-e5-small
+        run: |
+          set -o pipefail
+          node --import tsx --test --test-reporter=tap tests/embeddings-onnx-real.test.ts | tee "${RUNNER_TEMP}/real.tap"
+          grep -q '^# pass 1$' "${RUNNER_TEMP}/real.tap" || { echo "ERREUR : le test réel n'a pas réussi (ignoré ou en échec)"; exit 1; }
+
       # build:android enchaîne prepare:node, build:web, apply:overlay, cap sync puis ./gradlew assembleDebug.
       - name: Compiler l'APK de débogage
         working-directory: app-android
+        env:
+          MAR_ONNX_MODEL_SRC: ${{ github.workspace }}/app-android/.mar-models/multilingual-e5-small
+          MAR_REQUIRE_MODEL: "1"
         run: |
           chmod +x android/gradlew
           npm run build:android
+
+      # Le build échoue si le modèle, le moteur ou la résolution de transformers manquent dans l'APK produit.
+      - name: Vérifier le modèle dans l'APK
+        working-directory: app-android
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          for motif in \
+            'nodejs/models/multilingual-e5-small/manifest.json' \
+            'nodejs/models/multilingual-e5-small/onnx/model_quantized.onnx' \
+            'nodejs/node_modules/@huggingface/transformers/package.json'; do
+            unzip -l "$APK" | grep -Fq "$motif" || { echo "ERREUR : « $motif » absent de l'APK"; exit 1; }
+          done
+          ls -lh "$APK"
 
       - name: Déposer l'APK en artefact
         uses: actions/upload-artifact@v4

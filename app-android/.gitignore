@@ -3,3 +3,5 @@ android/
 www/js/
 www/nodejs/
 nodejs-project/mar-protocol/
+# Modèle téléchargé par la CI (fetch-model.mjs) : ne pas versionner.
+.mar-models/
