@@ -2,6 +2,13 @@
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les versions suivent le [versionnement sémantique](https://semver.org/lang/fr/).
 
+## [4.1.1] — 2026-12-18
+
+### Correctifs
+- CI : typecheck `HandlerEnv` (modelDir) corrigé
+- CI : bundle ONNX ajouté (fetch-model + workflow + docs)
+- deps: `@huggingface/transformers` en devDependencies
+
 ## [4.1.0] — 2026-12-18
 
 ### Sémantique ONNX embarqué

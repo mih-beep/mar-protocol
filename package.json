@@ -1,6 +1,6 @@
 {
   "name": "mar-protocol",
-  "version": "4.1.0",
+  "version": "4.1.1",
   "description": "MAR (Memory Absolute Recall) : couche m\u00e9moire v\u00e9rifiable pour l'IA locale : store disque, ingestion, RAG SQLite, proxy compatible OpenAI, fichier .mar portable.",
   "license": "AGPL-3.0-only OR LicenseRef-SCEAU-Commercial",
   "repository": {
@@ -59,10 +59,10 @@
     "diff": "^8.0.0"
   },
   "devDependencies": {
+    "@huggingface/transformers": "^3.8.1",
     "@types/node": "^22.0.0",
     "tsx": "^4.19.0",
-    "typescript": "^5.6.0",
-    "@huggingface/transformers": "^3.7.0"
+    "typescript": "^5.6.0"
   },
   "keywords": [
     "ai",
