@@ -189,7 +189,7 @@ Built by CI on the tag `android-v0.7`. Installed and tested on one Android devic
 git tag -a desktop-v0.1 -m "Application de bureau de test" && git push origin desktop-v0.1
 ```
 
-Status: the desktop workflow has not run yet.
+Status: the desktop workflow is green on tag `desktop-v0.6` (v4.1.3) and produces the installers. Each installer has not been tested on every operating system.
 
 #### iOS: not officially supported
 
@@ -201,7 +201,7 @@ The Capawesome Node plugin does support iOS, through Swift Package Manager, so a
 
 ## Semantic RAG (optional: local model or Ollama)
 
-MAR can retrieve passages by meaning, not only by keywords. The default engine is a local model, `multilingual-e5-small` (about 118 MB, ONNX, no network), which runs on your computer or phone. [Ollama](https://ollama.com) remains available as an advanced option, using your own server. It is off by default: until an engine is turned on, MAR keeps its keyword search. Each retrieved passage is checked against the sealed message before it is shown. See [docs/RAG.md](docs/RAG.md) for the setup and the limits.
+MAR can retrieve passages by meaning, not only by keywords. The default engine is a local model, `multilingual-e5-small` (about 118 MB, ONNX, no network), which runs on your computer. On Android it is not verified yet (see Honest limits). [Ollama](https://ollama.com) remains available as an advanced option, using your own server. It is off by default: until an engine is turned on, MAR keeps its keyword search. Each retrieved passage is checked against the sealed message before it is shown. See [docs/RAG.md](docs/RAG.md) for the setup and the limits.
 
 ## Language / Langue
 
@@ -215,6 +215,8 @@ Scope, precisely:
 ## Honest limits
 
 * **The browser extension has not run in a real browser.** Its page selectors are unverified (`extension/adapters.js`), and the sealed journal is stored in clear text in the browser profile. Its logic and its guard rails are tested under Node only.
+
+* **Semantic search on Android is not verified.** The local model is embedded in the APK, but its engine (`@huggingface/transformers` through `onnxruntime-node`, a native binary) has not been loaded on a phone. Keyword search (FTS5) stays active.
 
 * **The store is on disk** (`MARDiskStore`: `index.jsonl`, `checkpoints/`, `content/`, lazily read, bounded RAM; measured with `npm run bench:disk`: 100,000 messages, store RAM about 0.4 MB after a verified tail read, about 3 MB after reading the whole history). It is **single-writer**: one process at a time per directory. The first verification of a very long chain reads every checkpoint once (O(depth)); later turns are O(1).
 * **The default RAG is basic**: lexical full-text (SQLite FTS5 through Node's built-in `node:sqlite`, Node ≥ 22.5, still flagged experimental). It does not find synonyms. Plug a vector RAG through `MAR_RAG_Interface` for semantic search.

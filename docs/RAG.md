@@ -110,9 +110,9 @@ Un extrait sans référence est toujours refusé, car il ne peut pas être véri
 
 **Intégrité.** `manifest.json` liste chaque fichier avec son SHA-256. `prepare-node` calcule ces empreintes. Un SHA à `null` produit un avertissement (la vérification est ignorée). Une empreinte épinglée qui ne correspond pas refuse le modèle (`model-changed`). Un fichier listé et absent est refusé (`model-files-missing`).
 
-**Moteur.** `@huggingface/transformers` est chargé à la demande. Le périphérique vaut `wasm` par défaut ; `MAR_EMBED_DEVICE` le change. Si le paquet manque, l'erreur est claire (`engine-unavailable`) : il n'y a jamais de repli silencieux.
+**Moteur.** `@huggingface/transformers` est chargé à la demande. Le périphérique vaut `cpu` par défaut (le build Node de transformers refuse `wasm`) ; `MAR_EMBED_DEVICE` le change. Si le paquet manque, l'erreur est claire (`engine-unavailable`) : il n'y a jamais de repli silencieux.
 
-**Sur le bureau.** Le paquet de bureau ne fournit ni le modèle ni `@huggingface/transformers`. Pour l'utiliser, installez le paquet (`npm install @huggingface/transformers`, qui n'est pas dans le lockfile actuel) et copiez le dossier du modèle. Sinon, choisissez Ollama. Le dialogue l'indique.
+**Sur le bureau.** Le paquet de bureau ne fournit ni le modèle ni `@huggingface/transformers`. Pour l'utiliser, installez le paquet (`npm install @huggingface/transformers` ; le dépôt le liste en devDependency, mais le paquet de bureau ne l'embarque pas) et copiez le dossier du modèle. Sinon, choisissez Ollama. Le dialogue l'indique.
 
 **Sur l'APK.**
 

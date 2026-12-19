@@ -1,4 +1,4 @@
-# Cache KV scellé (MAR 4.0.0, en préparation)
+# Cache KV scellé (MAR 3.0 et suivants)
 
 Le cache KV est l'état interne d'un moteur après avoir lu un texte ou un document. Le stocker permet de ne pas relire ce texte à la reprise. MAR le scelle, mais **la source brute reste la seule vérité** : le cache est optionnel, ignoré sans erreur s'il ne correspond plus, et n'est jamais nécessaire pour lire, vérifier ou importer une mémoire.
 

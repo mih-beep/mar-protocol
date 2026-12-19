@@ -4,7 +4,8 @@
 
 | Version | Prise en charge |
 |---|---|
-| 1.2.x | Oui |
+| 4.1.x | Oui |
+| < 4.1 | Non |
 
 ## Signaler une faille
 
@@ -12,7 +13,7 @@ Ne publiez pas de faille dans une issue publique.
 
 Signalez-la en privé sur https://github.com/mih-beep/mar-protocol/security/advisories/new (ou via **Security → Report a vulnerability** du dépôt). Indiquez :
 
-- la version (`MAR/1.1`, version du paquet) et la version de Node.js ;
+- la version du paquet (par exemple `4.1.3`) et la version de Node.js ;
 - les étapes minimales pour reproduire le problème ;
 - l'effet attendu : altération non détectée, contournement de la vérification, fuite de contenu, déni de service ;
 - si la faille exige un accès en écriture au fichier d'état ou à la mémoire du processus.
@@ -25,7 +26,7 @@ MAR détecte les altérations. Il ne les empêche pas.
 
 - **Détection, pas prévention.** Une restauration compare l'état à son empreinte scellée. Une altération est signalée, jamais acceptée.
 - **Pas d'authentification par défaut.** Sans `hmacKey`, quiconque peut écrire le fichier d'état peut recalculer une chaîne cohérente. Activez HMAC-SHA256 dans les déploiements où le fichier peut être modifié.
-- **Pas de révocation.** Un checkpoint vérifié le reste ; MAR n'expose aucun mécanisme pour le retirer.
+- **Révocation de clé, pas de retrait.** `mar revoke` tient un journal de clés révoquées, signé par une autorité ; `--revocations` refuse alors les fichiers signés par ces clés. Un checkpoint déjà scellé reste dans l'historique : la révocation refuse un fichier, elle n'efface rien.
 - **Le content store est fourni par l'hôte.** Une preuve ne garantit pas la disponibilité du contenu, seulement son intégrité au moment de la lecture.
 - **Processus hôte compromis.** Un attaquant qui contrôle le processus peut lire ou modifier l'état en mémoire. Ce cas est hors périmètre.
 

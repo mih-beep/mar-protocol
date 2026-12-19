@@ -190,7 +190,7 @@ Compilé par la CI sur le tag `android-v0.7`. Installé et testé sur un apparei
 git tag -a desktop-v0.1 -m "Application de bureau de test" && git push origin desktop-v0.1
 ```
 
-État : le workflow desktop n'a pas encore été exécuté.
+État : le workflow desktop est vert sur le tag `desktop-v0.6` (v4.1.3) et produit les installeurs. Chaque installeur n'a pas été testé sur tous les systèmes.
 
 #### iOS : non officiellement supporté
 
@@ -202,7 +202,7 @@ Le plugin Node de Capawesome supporte iOS (via Swift Package Manager) : un porta
 
 ## RAG sémantique (optionnel : modèle local ou Ollama)
 
-MAR peut retrouver des passages par le sens, et plus seulement par les mots. Le moteur par défaut est un modèle local, `multilingual-e5-small` (environ 118 Mo, ONNX, sans réseau), qui tourne sur votre ordinateur ou votre téléphone. [Ollama](https://ollama.com) reste disponible en option avancée, avec votre propre serveur. C'est désactivé par défaut : tant qu'aucun moteur n'est activé, la recherche par mots reste en place. Chaque passage retrouvé est vérifié contre le message scellé avant d'être présenté. Voir [docs/RAG.md](docs/RAG.md) pour la configuration et les limites.
+MAR peut retrouver des passages par le sens, et plus seulement par les mots. Le moteur par défaut est un modèle local, `multilingual-e5-small` (environ 118 Mo, ONNX, sans réseau), qui tourne sur votre ordinateur. Sur Android, il n'est pas encore vérifié (voir Limites honnêtes). [Ollama](https://ollama.com) reste disponible en option avancée, avec votre propre serveur. C'est désactivé par défaut : tant qu'aucun moteur n'est activé, la recherche par mots reste en place. Chaque passage retrouvé est vérifié contre le message scellé avant d'être présenté. Voir [docs/RAG.md](docs/RAG.md) pour la configuration et les limites.
 
 ## Language / Langue
 
@@ -216,6 +216,8 @@ Portée, précisément :
 ## Limites honnêtes
 
 * **L'extension navigateur n'a pas tourné dans un vrai navigateur.** Ses sélecteurs de page sont non vérifiés (`extension/adapters.js`), et le journal scellé est stocké en clair dans le profil du navigateur. Sa logique et ses garde-fous ne sont testés que sous Node.
+
+* **La recherche sémantique sur Android n'est pas vérifiée.** Le modèle local est embarqué dans l'APK, mais son moteur (`@huggingface/transformers` via `onnxruntime-node`, un binaire natif) n'a pas été chargé sur un téléphone. La recherche par mots (FTS5) reste active.
 
 * **Le store est sur disque** (`MARDiskStore` : `index.jsonl`, `checkpoints/`, `content/`, lecture à la demande, RAM bornée ; mesuré par `npm run bench:disk` : 100 000 messages, RAM du store d'environ 0,4 Mo après une lecture vérifiée de la fin, environ 3 Mo après lecture de tout l'historique). Il est **mono-écrivain** : un seul processus à la fois par dossier. La première vérification d'une très longue chaîne lit une fois chaque checkpoint (O(profondeur)) ; les tours suivants sont en O(1).
 * **Le RAG par défaut est basique** : plein texte lexical (SQLite FTS5 via le module intégré `node:sqlite`, Node ≥ 22.5, encore signalé expérimental). Il ne trouve pas les synonymes. Branchez un RAG vectoriel via `MAR_RAG_Interface` pour du sémantique.

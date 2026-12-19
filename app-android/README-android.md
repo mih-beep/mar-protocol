@@ -67,8 +67,9 @@ Installation directe : `adb install -r android/app/build/outputs/apk/debug/app-d
 ## Modèle sémantique embarqué
 
 - **Ce que fait la CI** : le workflow télécharge `Xenova/multilingual-e5-small` (quatre fichiers, environ 118 Mo) avec `app-android/scripts/fetch-model.mjs`, le place dans `app-android/.mar-models/multilingual-e5-small/`, puis le passe à `prepare:node` par `MAR_ONNX_MODEL_SRC`, avec `MAR_REQUIRE_MODEL=1`. Le build échoue si le modèle, le moteur ou transformers manque. Le contrôle final vérifie que l'APK contient le manifeste, les poids et transformers.
-- **Taille attendue** : environ 280 Mo pour l'APK de débogage (estimation). La CI affiche la taille réelle (`ls -lh`) : à reporter ici après le premier build.
+- **Taille** : environ 280 Mo pour l'APK de débogage android-v1.4, d'après le build CI. Le journal CI affiche la taille réelle (`ls -lh`).
 - **Distribution** : GitHub Releases. Google Play limite le module de base à 200 Mo compressés : cette APK dépasse cette limite.
+- **Sur téléphone** : la recherche sémantique n'est pas vérifiée. Le moteur passe par `onnxruntime-node`, un binaire natif dont le chargement sur Android n'a pas été prouvé. Dans l'APK, la recherche par mots (FTS5) reste le mode à utiliser.
 - **Build local avec le modèle** (après `npm ci` à la racine et dans `app-android/`) :
 
   ```
