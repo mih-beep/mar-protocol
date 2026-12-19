@@ -1,6 +1,6 @@
 {
   "name": "mar-desktop",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "MAR Desktop : l'interface MAR (npm run app) dans une fen\u00eatre Electron.",
   "license": "AGPL-3.0-only OR LicenseRef-SCEAU-Commercial",
@@ -42,9 +42,7 @@
       ],
       "category": "Utility",
       "icon": "build/icon.png",
-      "maintainer": "SCEAU Labs <rn.vald2@gmail.com>",
-      "desktopName": "mar-desktop",
-      "syncDesktopName": true
+      "maintainer": "SCEAU Labs <rn.vald2@gmail.com>"
     },
     "win": {
       "target": [
