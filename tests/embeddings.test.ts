@@ -245,15 +245,22 @@ test('ONNX local : SHA-256 non épinglé → avertissement, pas de refus, emprei
   }
 });
 
-test('ONNX local : sans moteur installé, erreur explicite engine-unavailable', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mar-onnx-'));
-  try {
-    const emb = new MAREmbeddingsOnnx({ modelDir: writeModel(root) });
-    await assert.rejects(emb.describe(), isCode('engine-unavailable'));
-  } finally {
-    removeTree(root);
-  }
-});
+// Ce cas n'existe que sans @huggingface/transformers. Quand le moteur est installé (npm ci avec le lockfile),
+// le test est ignoré : il ne peut pas vérifier l'erreur « moteur absent » sans désinstaller le paquet.
+const transformersSpec = '@huggingface/transformers';
+const engineInstalled = await import(transformersSpec).then(() => true, () => false);
+
+test('ONNX local : sans moteur installé, erreur explicite engine-unavailable',
+  { skip: engineInstalled ? 'moteur installé sur ce poste : le cas « sans moteur » ne se produit pas' : false },
+  async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mar-onnx-'));
+    try {
+      const emb = new MAREmbeddingsOnnx({ modelDir: writeModel(root) });
+      await assert.rejects(emb.describe(), isCode('engine-unavailable'));
+    } finally {
+      removeTree(root);
+    }
+  });
 
 test('ONNX local : vecteur de mauvaise taille refusé', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mar-onnx-'));
