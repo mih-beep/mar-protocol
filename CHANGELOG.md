@@ -2,6 +2,13 @@
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les versions suivent le [versionnement sémantique](https://semver.org/lang/fr/).
 
+## [4.1.2] — 2026-12-18
+
+### Correctifs
+- `server.close()` ferme l'index SQLite immédiatement (cause des 26 EBUSY Windows sur `rag/index.sqlite` au nettoyage)
+- Test non-régression Linux (vérifie le fd via `/proc/self/fd` juste après `close()`)
+- Le hook `server.on('close')` reste en place (idempotent)
+
 ## [4.1.1] — 2026-12-18
 
 ### Correctifs
