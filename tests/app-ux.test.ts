@@ -226,3 +226,23 @@ test('stats : moteur sans compteurs => tour incomplet, économie non mesurée, j
     assert.deepEqual([v.incomplete, v.savedWords], [1, 0]);
   } finally { b.close(); eng.close(); await removeTree(dir); }
 });
+
+// --- Arrêt : Windows refuse de supprimer un fichier encore ouvert ------------------------------------------------
+
+test('arrêt : l’index Classique est fermé dès close(), sans attendre la fin des connexions', { skip: !fsSync.existsSync('/proc/self/fd') }, async () => {
+  const dir = fsSync.realpathSync(await fs.mkdtemp(path.join(os.tmpdir(), 'mar-close-')));
+  const index = path.join(dir, 'rag', 'index.sqlite');
+  // Fichiers ouverts par ce processus (Linux seulement) : l'index doit l'être pendant la vie du serveur.
+  const ouverts = (): string[] => fsSync.readdirSync('/proc/self/fd').flatMap((fd) => {
+    try { return [fsSync.readlinkSync(`/proc/self/fd/${fd}`)]; } catch { return []; }
+  });
+  const b = await boot(dir);
+  try {
+    assert.ok(ouverts().includes(index), 'précondition : l’index est ouvert pendant la vie du serveur');
+    b.app.close(); // sans attendre : la suppression du dossier juste après doit réussir sous Windows
+    assert.ok(!ouverts().includes(index), 'close() : l’index est fermé tout de suite, pas à la fin des connexions');
+  } finally {
+    b.app.closeAllConnections();
+    await removeTree(dir);
+  }
+});

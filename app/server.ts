@@ -651,6 +651,10 @@ export async function createApp(opts: AppOptions): Promise<http.Server> {
     }
   });
   server.on('close', () => { void proxy?.close(); classique?.close(); });
+  // L'index Classique est libéré dès que l'arrêt est demandé, sans attendre la fin des connexions : l'événement 'close'
+  // arrive trop tard, et Windows refuse de supprimer le dossier de données tant que le fichier reste ouvert.
+  const serverClose = server.close.bind(server);
+  server.close = ((callback?: (err?: Error) => void) => { classique?.close(); return serverClose(callback); }) as typeof server.close;
   return server;
 }
 
