@@ -16,6 +16,8 @@ Ce document dit ce qui est figé, ce qui vient ensuite, et ce qui n'est pas enco
 
 La plupart des utilisateurs travaillent sur ordinateur. Le bureau passe donc avant Android.
 
+**Priorité haute : la sémantique dans l'app desktop.** Embarquer le modèle ONNX et `@huggingface/transformers` dans le paquet desktop (`extraResources` d'electron-builder). C'est le chemin le plus court pour que la recherche sémantique fonctionne sans installation manuelle. Aujourd'hui, le paquet de bureau ne fournit ni le modèle ni transformers : voir [docs/RAG.md](docs/RAG.md).
+
 1. **Poids de l'APK avec modèle ONNX** : environ 280 Mo aujourd'hui, cible environ 150 Mo. Le gain profite à tous les utilisateurs.
 2. **i18n étendu** (espagnol, allemand, chinois) : dictionnaires seulement, sans refonte.
 3. **Cache KV dans tous les adaptateurs.** Ce ne sera pas le cas pour vLLM ni pour Ollama, qui n'exposent pas leur cache. C'est documenté dans [docs/KVCACHE.md](docs/KVCACHE.md).
