@@ -1,8 +1,8 @@
 {
   "name": "mar-desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
-  "description": "MAR Desktop : l'interface MAR (npm run app) dans une fenêtre Electron.",
+  "description": "MAR Desktop : l'interface MAR (npm run app) dans une fen\u00eatre Electron.",
   "license": "AGPL-3.0-only OR LicenseRef-SCEAU-Commercial",
   "main": "main.js",
   "engines": {
@@ -41,7 +41,10 @@
         "deb"
       ],
       "category": "Utility",
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "maintainer": "SCEAU Labs <rn.vald2@gmail.com>",
+      "desktopName": "mar-desktop",
+      "syncDesktopName": true
     },
     "win": {
       "target": [
@@ -61,5 +64,10 @@
       "icon": "build/icon.png",
       "identity": null
     }
+  },
+  "homepage": "https://github.com/mih-beep/mar-protocol",
+  "author": {
+    "name": "SCEAU Labs",
+    "email": "rn.vald2@gmail.com"
   }
 }

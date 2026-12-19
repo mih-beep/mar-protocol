@@ -2,6 +2,12 @@
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les versions suivent le [versionnement sémantique](https://semver.org/lang/fr/).
 
+## [4.1.3] — 2026-12-19
+
+### Correctifs
+- ONNX : device `cpu` par défaut (le build Node de transformers refuse `wasm`), `MAR_EMBED_DEVICE` reste la surcharge
+- Desktop : métadonnées paquet (`homepage`, `author.email`, `linux.maintainer`, `desktopName`) → `.deb` construit
+
 ## [4.1.2] — 2026-12-18
 
 ### Correctifs
