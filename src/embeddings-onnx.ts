@@ -165,10 +165,16 @@ export type FeatureExtractor = (inputs: string[], options: { pooling: 'mean'; no
 export type ExtractorLoader = (modelDir: string, manifest: EmbedModelManifest) => Promise<FeatureExtractor>;
 
 /**
- * Chargeur par défaut : @huggingface/transformers, hors ligne (aucun téléchargement, seul le dossier local est lu).
- * Périphérique « wasm » par défaut (onnxruntime-web, sans binaire natif, donc utilisable sur Android). `MAR_EMBED_DEVICE`
- * le remplace. Le comportement de ce réglage sur Android n'est pas vérifié à ce jour.
+ * Périphérique du moteur : « cpu » par défaut. Le build Node de @huggingface/transformers n'accepte que « cpu » ou « cuda » ;
+ * « wasm » y est refusé (« Unsupported device »), ce qui faisait échouer le chargement là où ce chargeur tourne.
+ * `MAR_EMBED_DEVICE` le remplace. Sur Android (Node mobile), « cpu » charge le binaire natif onnxruntime-node, absent de
+ * l'APK : ce chemin n'est pas vérifié, il reste à traiter avant toute promesse de recherche sémantique sur téléphone.
  */
+export function embedDevice(env: NodeJS.ProcessEnv = process.env): string {
+  return env.MAR_EMBED_DEVICE || 'cpu';
+}
+
+/** Chargeur par défaut : @huggingface/transformers, hors ligne (aucun téléchargement, seul le dossier local est lu). */
 export const loadWithTransformers: ExtractorLoader = async (modelDir, manifest) => {
   const spec: string = '@huggingface/transformers';
   let lib: { pipeline: (task: string, model: string, options: Record<string, unknown>) => Promise<FeatureExtractor>; env: Record<string, unknown> };
@@ -181,7 +187,7 @@ export const loadWithTransformers: ExtractorLoader = async (modelDir, manifest) 
   lib.env.allowLocalModels = true;
   lib.env.useBrowserCache = false;
   lib.env.localModelPath = path.dirname(modelDir) + path.sep;
-  const device = process.env.MAR_EMBED_DEVICE ?? 'wasm';
+  const device = embedDevice();
   try {
     return await lib.pipeline('feature-extraction', path.basename(modelDir), {
       dtype: manifest.dtype,
