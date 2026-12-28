@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="520" viewBox="0 0 900 520" role="img" aria-label="Coût cumulé sans MAR en O(N²) et avec MAR en O(N)">
+<title>La mémoire cesse de punir la durée</title>
+<style>
+.ti{font:700 22px Georgia,'Times New Roman',serif;fill:#1a1a1a}
+.it{font:italic 16px Georgia,'Times New Roman',serif;fill:#4a4a4a}
+.nu{font:700 16px Georgia,'Times New Roman',serif;fill:#1a1a1a}
+.lb{font:700 14px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#1a1a1a}
+.sb{font:400 13px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#4a4a4a}
+.fn{font:400 12px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#4a4a4a}
+.rw{font:400 13px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#1a1a1a}
+.mo{font:400 13px 'SF Mono',Consolas,monospace;fill:#4a4a4a}
+.qm{font:700 120px Georgia,'Times New Roman',serif;fill:#fdfcf9}
+.wh{fill:#fdfcf9}
+.ac{fill:#8a1f1f}
+.nt{fill:#2a4a6a}
+.gr{fill:#1f5a2e}
+.gy{fill:#7a7a7a}
+.ar{fill:none;stroke:#4a4a4a;stroke-width:1.5}
+.arn{fill:none;stroke:#2a4a6a;stroke-width:1.5}
+.arr{fill:none;stroke:#8a1f1f;stroke-width:1.5}
+.arg{fill:none;stroke:#7a7a7a;stroke-width:1.5}
+.ln{fill:none;stroke:#4a4a4a;stroke-width:1.5}
+</style>
+<rect x="0.5" y="0.5" width="899" height="519" rx="8" fill="#fdfcf9" stroke="#d9d3c4"/>
+<text class="ti" x="40" y="54">La mémoire cesse de punir la durée</text>
+<path fill="none" stroke="#d9d3c4" stroke-dasharray="2 4" d="M110,326.7 H620 M110,213.3 H620 M110,100 H620"/>
+<path fill="none" stroke="#d9d3c4" stroke-dasharray="4 4" d="M450,213.3 V440 M620,100 V440"/>
+<path class="ln" d="M110,100 V440 H620"/>
+<text class="sb" x="110" y="460" text-anchor="middle">10</text>
+<text class="sb" x="280" y="460" text-anchor="middle">100</text>
+<text class="sb" x="450" y="460" text-anchor="middle">1 000</text>
+<text class="sb" x="620" y="460" text-anchor="middle">10 000</text>
+<text class="sb" x="100" y="444" text-anchor="end">10 k</text>
+<text class="sb" x="100" y="331" text-anchor="end">1 M</text>
+<text class="sb" x="100" y="217" text-anchor="end">100 M</text>
+<text class="sb" x="100" y="104" text-anchor="end">10 G</text>
+<text class="sb" x="365" y="486" text-anchor="middle">N — nombre de tours (échelle log)</text>
+<text class="sb" x="0" y="0" text-anchor="middle" transform="translate(42,270) rotate(-90)">coût cumulé en tokens (échelle log)</text>
+<polyline fill="none" stroke="#8a1f1f" stroke-width="2.5" points="110,440 280,326.7 450,213.3 620,100"/>
+<polyline fill="none" stroke="#1f5a2e" stroke-width="2.5" points="110,405.9 280,349.2 450,292.5 620,235.8"/>
+<circle cx="450" cy="213.3" r="4" fill="#8a1f1f"/>
+<circle cx="620" cy="100" r="4" fill="#8a1f1f"/>
+<circle cx="450" cy="292.5" r="4" fill="#1f5a2e"/>
+<circle cx="620" cy="235.8" r="4" fill="#1f5a2e"/>
+<text class="lb ac" x="480" y="215">Sans MAR — O(N²)</text>
+<text class="lb gr" x="480" y="302">Avec MAR — O(N)</text>
+<path class="ln" d="M664,136 V258"/>
+<text class="lb" x="678" y="150">N = 1 000</text>
+<text class="lb ac" x="678" y="172">→ ratio 25×</text>
+<text class="lb" x="678" y="230">N = 10 000</text>
+<text class="lb ac" x="678" y="252">→ ratio 250×</text>
+<text class="sb" x="678" y="300">le ratio grandit avec N</text>
+<text class="sb" x="678" y="318">soit N ÷ 40 (voir hypothèses)</text>
+<text class="fn" x="678" y="356">Hypothèses :</text>
+<text class="fn" x="678" y="372">~200 tokens ajoutés par tour ;</text>
+<text class="fn" x="678" y="388">sans MAR, l'historique entier</text>
+<text class="fn" x="678" y="404">est renvoyé à chaque tour ;</text>
+<text class="fn" x="678" y="420">avec MAR, 4 000 tokens par tour.</text>
+</svg>

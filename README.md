@@ -31,6 +31,8 @@ npm install mar-protocol           # SDK + the `mar` command
 npx mar --help
 ```
 
+![MAR architecture](docs/diagrams/architecture.svg)
+
 ## How does it work?
 
 Three separate roles. Mixing them up is the most common misunderstanding.
@@ -43,6 +45,8 @@ Three separate roles. Mixing them up is the most common misunderstanding.
  question ─▶ RAG (selects) ─▶ MAR (re-reads, verifies, bounds to windowSize) ─▶ model ─▶ answer ─▶ MAR seals it
 ```
 
+![The MAR cycle](docs/diagrams/cycle.svg)
+
 ## Why bound the window?
 
 A bounded window is a budget, not a handicap. Sending less text costs less prefill, needs a smaller KV cache and answers faster; that part is arithmetic (see the benchmarks below, measured on a Celeron N4020).
@@ -50,6 +54,17 @@ A bounded window is a budget, not a handicap. Sending less text costs less prefi
 There is also a quality argument, to be taken with care. Studies of long contexts (for example Liu et al., 2023, *Lost in the Middle*) show that models can use information placed in the middle of a very long prompt less reliably than information at its edges, and long prompts also contain more irrelevant text competing for the model's attention. The effect depends on the model and the task, and recent models suffer less. So the claim MAR makes is modest: **if the selection is good, a short prompt made of the right messages is often as useful as a huge one made of everything, for much less compute.** A whole turn (question + prefill + decode) very often fits in 4,000 to 32,000 tokens. Tasks that genuinely need everything at once (summarising a 300-page book in one pass) need a larger window: move the cursor, and measure on your own workload.
 
 MAR does not make a model smarter. It makes what the model reads smaller, checkable, and cheaper.
+
+![Complexity — O(N²) vs O(N)](docs/diagrams/complexity.svg)
+
+> **Note on the ratio.** The chart shows the theoretical growth of the ratio
+> without a capped window. In practice, the model's native window (128k) caps
+> the cost per turn: once history exceeds 128k tokens, a model without MAR
+> truncates or summarises instead of re-reading everything. The practical
+> ratio plateaus at ~32× (128k ÷ 4k). The chart shows why bounding matters,
+> not a promise of unbounded growth.
+
+![Window vs archive](docs/diagrams/window-vs-archive.svg)
 
 ## User flow
 

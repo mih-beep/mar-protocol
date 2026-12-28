@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="560" viewBox="0 0 900 560" role="img" aria-label="Chaîne de checkpoints : C2 rompu, C3 et C4 invalides en aval">
+<title>La chaîne Merkle de MAR</title>
+<style>
+.ti{font:700 22px Georgia,'Times New Roman',serif;fill:#1a1a1a}
+.it{font:italic 16px Georgia,'Times New Roman',serif;fill:#4a4a4a}
+.nu{font:700 16px Georgia,'Times New Roman',serif;fill:#1a1a1a}
+.lb{font:700 14px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#1a1a1a}
+.sb{font:400 13px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#4a4a4a}
+.fn{font:400 12px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#4a4a4a}
+.rw{font:400 13px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#1a1a1a}
+.mo{font:400 13px 'SF Mono',Consolas,monospace;fill:#4a4a4a}
+.qm{font:700 120px Georgia,'Times New Roman',serif;fill:#fdfcf9}
+.wh{fill:#fdfcf9}
+.ac{fill:#8a1f1f}
+.nt{fill:#2a4a6a}
+.gr{fill:#1f5a2e}
+.gy{fill:#7a7a7a}
+.ar{fill:none;stroke:#4a4a4a;stroke-width:1.5}
+.arn{fill:none;stroke:#2a4a6a;stroke-width:1.5}
+.arr{fill:none;stroke:#8a1f1f;stroke-width:1.5}
+.arg{fill:none;stroke:#7a7a7a;stroke-width:1.5}
+.ln{fill:none;stroke:#4a4a4a;stroke-width:1.5}
+</style>
+<defs>
+<marker id="ahn" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#2a4a6a"/></marker>
+<marker id="ahr" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#8a1f1f"/></marker>
+<marker id="ahg" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#7a7a7a"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="899" height="559" rx="8" fill="#fdfcf9" stroke="#d9d3c4"/>
+<text class="lb" x="450" y="196" text-anchor="middle">Chaque checkpoint contient le hash du précédent</text>
+<rect x="45" y="230" width="130" height="70" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="2"/>
+<text class="lb nt" x="110" y="258" text-anchor="middle">C0</text>
+<text class="mo" x="110" y="282" text-anchor="middle">a1b2c3…</text>
+<rect x="215" y="230" width="130" height="70" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="2"/>
+<text class="lb nt" x="280" y="258" text-anchor="middle">C1</text>
+<text class="mo" x="280" y="282" text-anchor="middle">d4e5f6…</text>
+<rect x="385" y="230" width="130" height="70" rx="6" fill="#f5f2ea" stroke="#8a1f1f" stroke-width="2.5"/>
+<path d="M391,236 L509,294 M509,236 L391,294" fill="none" stroke="#8a1f1f" stroke-width="2" opacity="0.45"/>
+<text class="lb ac" x="450" y="258" text-anchor="middle">C2</text>
+<text class="mo ac" x="450" y="282" text-anchor="middle">7a8b9c…</text>
+<rect x="555" y="230" width="130" height="70" rx="6" fill="#f5f2ea" stroke="#7a7a7a" stroke-width="2"/>
+<text class="lb gy" x="620" y="258" text-anchor="middle">C3</text>
+<text class="mo gy" x="620" y="282" text-anchor="middle">3c1d4e…</text>
+<rect x="725" y="230" width="130" height="70" rx="6" fill="#f5f2ea" stroke="#7a7a7a" stroke-width="2"/>
+<text class="lb gy" x="790" y="258" text-anchor="middle">C4</text>
+<text class="mo gy" x="790" y="282" text-anchor="middle">f0e9d8…</text>
+<path class="arn" marker-end="url(#ahn)" d="M175,265 H215"/>
+<path class="arr" d="M345,265 H358"/>
+<path d="M361,261 L369,269 M369,261 L361,269" fill="none" stroke="#8a1f1f" stroke-width="2"/>
+<path class="arr" marker-end="url(#ahr)" d="M372,265 H385"/>
+<path class="arg" marker-end="url(#ahg)" d="M515,265 H555"/>
+<path class="arg" marker-end="url(#ahg)" d="M685,265 H725"/>
+<text class="lb ac" x="450" y="350" text-anchor="middle">Si 1 octet change → la chaîne se rompt → restauration refusée</text>
+<text class="sb" x="450" y="376" text-anchor="middle">C2 ne se vérifie plus : C3 et C4 en dépendent, ils sont donc invalides en aval.</text>
+<rect x="250" y="420" width="14" height="14" rx="3" fill="#2a4a6a"/>
+<text class="sb" x="272" y="432">validé</text>
+<rect x="340" y="420" width="14" height="14" rx="3" fill="#8a1f1f"/>
+<text class="sb" x="362" y="432">rompu</text>
+<rect x="430" y="420" width="14" height="14" rx="3" fill="#7a7a7a"/>
+<text class="sb" x="452" y="432">invalide en aval</text>
+</svg>

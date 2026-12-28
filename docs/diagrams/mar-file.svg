@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="560" viewBox="0 0 900 560" role="img" aria-label="Anatomie du fichier .mar : manifest, checkpoints, media, sceau">
+<title>Anatomie du fichier .mar</title>
+<style>
+.ti{font:700 22px Georgia,'Times New Roman',serif;fill:#1a1a1a}
+.it{font:italic 16px Georgia,'Times New Roman',serif;fill:#4a4a4a}
+.nu{font:700 16px Georgia,'Times New Roman',serif;fill:#1a1a1a}
+.lb{font:700 14px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#1a1a1a}
+.sb{font:400 13px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#4a4a4a}
+.fn{font:400 12px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#4a4a4a}
+.rw{font:400 13px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#1a1a1a}
+.mo{font:400 13px 'SF Mono',Consolas,monospace;fill:#4a4a4a}
+.qm{font:700 120px Georgia,'Times New Roman',serif;fill:#fdfcf9}
+.wh{fill:#fdfcf9}
+.ac{fill:#8a1f1f}
+.nt{fill:#2a4a6a}
+.gr{fill:#1f5a2e}
+.gy{fill:#7a7a7a}
+.ar{fill:none;stroke:#4a4a4a;stroke-width:1.5}
+.arn{fill:none;stroke:#2a4a6a;stroke-width:1.5}
+.arr{fill:none;stroke:#8a1f1f;stroke-width:1.5}
+.arg{fill:none;stroke:#7a7a7a;stroke-width:1.5}
+.ln{fill:none;stroke:#4a4a4a;stroke-width:1.5}
+</style>
+<defs><marker id="ah" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#4a4a4a"/></marker></defs>
+<rect x="0.5" y="0.5" width="899" height="559" rx="8" fill="#fdfcf9" stroke="#d9d3c4"/>
+<text class="ti" x="60" y="60">Anatomie du fichier .mar</text>
+<rect x="60" y="100" width="520" height="390" rx="12" fill="#fdfcf9" stroke="#8a1f1f" stroke-width="2"/>
+<text class="mo" x="80" y="126">conteneur .mar</text>
+<rect x="90" y="140" width="460" height="60" rx="6" fill="#f5f2ea" stroke="#1a1a1a" stroke-width="1.5"/>
+<text class="mo" x="108" y="164">manifest.json</text>
+<text class="sb" x="108" y="186">métadonnées, sessions, liste des médias</text>
+<rect x="90" y="220" width="460" height="120" rx="6" fill="none" stroke="#d9d3c4" stroke-width="1.5"/>
+<text class="mo" x="104" y="240">checkpoints/</text>
+<rect x="101" y="252" width="96" height="60" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="1.5"/>
+<text class="lb nt" x="149" y="276" text-anchor="middle">C0</text>
+<text class="mo" x="149" y="298" text-anchor="middle">a1b2…c9</text>
+<rect x="215" y="252" width="96" height="60" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="1.5"/>
+<text class="lb nt" x="263" y="276" text-anchor="middle">C1</text>
+<text class="mo" x="263" y="298" text-anchor="middle">7f3e…0d</text>
+<rect x="329" y="252" width="96" height="60" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="1.5"/>
+<text class="lb nt" x="377" y="276" text-anchor="middle">C2</text>
+<text class="mo" x="377" y="298" text-anchor="middle">52c8…e1</text>
+<rect x="443" y="252" width="96" height="60" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="1.5"/>
+<text class="lb nt" x="491" y="276" text-anchor="middle">C3</text>
+<text class="mo" x="491" y="298" text-anchor="middle">d904…7a</text>
+<path class="ar" marker-end="url(#ah)" d="M197,282 H215"/>
+<path class="ar" marker-end="url(#ah)" d="M311,282 H329"/>
+<path class="ar" marker-end="url(#ah)" d="M425,282 H443"/>
+<rect x="90" y="354" width="460" height="68" rx="6" fill="none" stroke="#4a4a4a" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text class="mo" x="104" y="376">media/ (optionnel)</text>
+<text class="sb" x="104" y="398">images, audios — référencés par hash</text>
+<rect x="76" y="436" width="488" height="38" rx="6" fill="#f5f2ea" stroke="#8a1f1f" stroke-width="1.5"/>
+<text class="sb ac" x="320" y="460" text-anchor="middle">Sceau global : SHA-256 de chaque fichier + empreinte globale</text>
+<text class="lb" x="610" y="160">Portable</text>
+<text class="sb" x="610" y="184">copier sur clé USB,</text>
+<text class="sb" x="610" y="202">envoyer par mail,</text>
+<text class="sb" x="610" y="220">archiver,</text>
+<text class="sb" x="610" y="238">importer sur un autre appareil</text>
+<rect x="620" y="292" width="34" height="44" rx="4" fill="#f5f2ea" stroke="#1a1a1a" stroke-width="1.5"/>
+<circle cx="637" cy="306" r="4" fill="none" stroke="#1a1a1a" stroke-width="1.5"/>
+<rect x="630" y="336" width="14" height="10" fill="#1a1a1a"/>
+<text class="sb" x="637" y="372" text-anchor="middle">clé USB</text>
+<rect x="696" y="300" width="44" height="30" rx="3" fill="#f5f2ea" stroke="#1a1a1a" stroke-width="1.5"/>
+<path class="ln" d="M696,300 L718,317 L740,300"/>
+<text class="sb" x="718" y="372" text-anchor="middle">mail</text>
+<circle cx="800" cy="315" r="22" fill="#f5f2ea" stroke="#1a1a1a" stroke-width="1.5"/>
+<circle cx="800" cy="315" r="6" fill="#1a1a1a"/>
+<text class="sb" x="800" y="372" text-anchor="middle">disque</text>
+</svg>

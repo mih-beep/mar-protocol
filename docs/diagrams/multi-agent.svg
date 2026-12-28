@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="620" viewBox="0 0 900 620" role="img" aria-label="Trois agents, chacun avec sa chaîne, reliés par hash et partageant une bibliothèque .mar">
+<title>Chaînes multiples liées</title>
+<style>
+.ti{font:700 22px Georgia,'Times New Roman',serif;fill:#1a1a1a}
+.it{font:italic 16px Georgia,'Times New Roman',serif;fill:#4a4a4a}
+.nu{font:700 16px Georgia,'Times New Roman',serif;fill:#1a1a1a}
+.lb{font:700 14px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#1a1a1a}
+.sb{font:400 13px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#4a4a4a}
+.fn{font:400 12px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#4a4a4a}
+.rw{font:400 13px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#1a1a1a}
+.mo{font:400 13px 'SF Mono',Consolas,monospace;fill:#4a4a4a}
+.qm{font:700 120px Georgia,'Times New Roman',serif;fill:#fdfcf9}
+.wh{fill:#fdfcf9}
+.ac{fill:#8a1f1f}
+.nt{fill:#2a4a6a}
+.gr{fill:#1f5a2e}
+.gy{fill:#7a7a7a}
+.ar{fill:none;stroke:#4a4a4a;stroke-width:1.5}
+.arn{fill:none;stroke:#2a4a6a;stroke-width:1.5}
+.arr{fill:none;stroke:#8a1f1f;stroke-width:1.5}
+.arg{fill:none;stroke:#7a7a7a;stroke-width:1.5}
+.ln{fill:none;stroke:#4a4a4a;stroke-width:1.5}
+</style>
+<defs><marker id="ah" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#4a4a4a"/></marker></defs>
+<rect x="0.5" y="0.5" width="899" height="619" rx="8" fill="#fdfcf9" stroke="#d9d3c4"/>
+<text class="lb" x="150" y="58" text-anchor="middle">Agent A · chercheur</text>
+<rect x="75" y="70" width="150" height="36" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="1.5"/>
+<text class="mo" x="150" y="93" text-anchor="middle">A0 · a1b2…c9</text>
+<rect x="75" y="116" width="150" height="36" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="1.5"/>
+<text class="mo" x="150" y="139" text-anchor="middle">A1 · 7f3e…0d</text>
+<rect x="75" y="162" width="150" height="36" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="1.5"/>
+<text class="mo" x="150" y="185" text-anchor="middle">A2 · 52c8…e1</text>
+<rect x="75" y="208" width="150" height="36" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="1.5"/>
+<text class="mo" x="150" y="231" text-anchor="middle">A3 · d904…7a</text>
+<path class="ln" d="M150,106 V116 M150,152 V162 M150,198 V208"/>
+<text class="lb" x="450" y="196" text-anchor="middle">Agent B · rédacteur</text>
+<rect x="375" y="208" width="150" height="36" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="1.5"/>
+<text class="mo" x="450" y="231" text-anchor="middle">B0 · ← d904…7a</text>
+<rect x="375" y="254" width="150" height="36" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="1.5"/>
+<text class="mo" x="450" y="277" text-anchor="middle">B1 · e02a…b3</text>
+<rect x="375" y="300" width="150" height="36" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="1.5"/>
+<text class="mo" x="450" y="323" text-anchor="middle">B2 · 6d71…f0</text>
+<path class="ln" d="M450,244 V254 M450,290 V300"/>
+<text class="lb" x="750" y="284" text-anchor="middle">Agent C · vérificateur</text>
+<rect x="675" y="300" width="150" height="36" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="1.5"/>
+<text class="mo" x="750" y="323" text-anchor="middle">C0 · ← 6d71…f0</text>
+<rect x="675" y="346" width="150" height="36" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="1.5"/>
+<text class="mo" x="750" y="369" text-anchor="middle">C1 · 1a9c…e4</text>
+<rect x="675" y="392" width="150" height="36" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="1.5"/>
+<text class="mo" x="750" y="415" text-anchor="middle">C2 · f5d0…88</text>
+<path class="ln" d="M750,336 V346 M750,382 V392"/>
+<path class="ar" marker-end="url(#ah)" d="M225,226 H375"/>
+<text class="sb" x="300" y="186" text-anchor="middle">B descend de A —</text>
+<text class="sb" x="300" y="200" text-anchor="middle">preuve par hash,</text>
+<text class="sb" x="300" y="214" text-anchor="middle">pas par copie</text>
+<path class="ar" marker-end="url(#ah)" d="M525,318 H675"/>
+<text class="sb" x="600" y="278" text-anchor="middle">C descend de B —</text>
+<text class="sb" x="600" y="292" text-anchor="middle">preuve par hash,</text>
+<text class="sb" x="600" y="306" text-anchor="middle">pas par copie</text>
+<path class="ar" marker-end="url(#ah)" d="M150,460 V248"/>
+<path class="ar" marker-end="url(#ah)" d="M450,460 V340"/>
+<path class="ar" marker-end="url(#ah)" d="M750,460 V432"/>
+<rect x="60" y="460" width="780" height="50" rx="8" fill="#f5f2ea" stroke="#1a1a1a" stroke-width="2"/>
+<text class="lb" x="450" y="482" text-anchor="middle">Bibliothèque partagée .mar — 72M tokens</text>
+<text class="sb" x="450" y="500" text-anchor="middle">Chaque agent puise dans la même archive. Zéro duplication.</text>
+<text class="it" x="450" y="580" text-anchor="middle">Un agent = une chaîne. Une chaîne = une preuve. La bibliothèque est partagée, la mémoire reste individuelle.</text>
+</svg>
