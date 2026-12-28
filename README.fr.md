@@ -25,6 +25,7 @@
 - [Ligne de commande](#ligne-de-commande)
 - [Langue](#langue)
 - [Mesures](#mesures)
+- [Ce que la fenêtre bornée permet](#ce-que-la-fenêtre-bornée-permet)
 - [Exemples du SDK](#exemples-du-sdk)
 - [Compatibilité : à lire avant une mise à jour](#compatibilité--à-lire-avant-une-mise-à-jour)
 - [Limites assumées](#limites-assumées)
@@ -151,6 +152,8 @@ MAR n'est ni un moteur d'inférence, ni un RAG. C'est une couche de mémoire qui
 | Fournisseurs cloud | Assurent le calcul lourd. | MAR peut garder l'état sur un disque local, ce qui réduit la dépendance à un fournisseur. |
 
 L'intégration se fait dans un sens : MAR se branche sur un système existant, et non l'inverse. Il ne choisit pas ce qui est pertinent, n'exécute pas l'inférence et n'aiguille pas les requêtes.
+
+Ce que cela permet en retour : une clinique qui garde ses dossiers sur disque local et les vérifie hors ligne ; une entreprise qui peut montrer exactement ce que son IA a reçu (tel qu'enregistré par le proxy) ; une personne dont le fichier `.mar` circule entre modèles, fournisseurs et machines. La mémoire reste locale, la vérification se fait hors ligne, et le format est défini par [docs/PROTOCOL.md](docs/PROTOCOL.md), et non par un fournisseur. Rien de cela ne certifie une conformité : MAR prouve la cohérence, pas la vérité.
 
 ## Chaînes et agents
 
@@ -398,6 +401,16 @@ La relecture vérifiée de la sélection est 10,6× plus rapide que celle de l'h
 
 Le magasin disque a été mesuré à part avec `npm run bench:disk` : sur 100 000 messages, le magasin occupe environ 0,4 Mo de RAM après une lecture vérifiée de la fin, et environ 3 Mo après une lecture de tout l'historique.
 
+## Ce que la fenêtre bornée permet
+
+Les mesures ci-dessus ne sont pas seulement des coûts. Elles déterminent ce qui est praticable.
+
+* **Le coût de chaque tour est borné.** Le prompt envoyé au tour 10 000 est borné par le même `windowSize` qu'au tour 10. Sans sélection, le coût cumulé d'une conversation croît comme le carré de son nombre de tours. Avec une fenêtre bornée, il croît linéairement (théorique, voir le graphique plus haut).
+* **Un agent inactif garde un petit pointeur en mémoire.** L'objet pointeur mesure 104,5 octets. L'historique de l'agent reste sur disque, et il est relu et vérifié à la reprise (132,65 ms pour un fichier d'état de 600,8 Ko, mesuré).
+* **La mémoire est un fichier.** L'historique ne dépend pas du fournisseur qui hébergeait la conversation. Le fichier `.mar` reste sur disque et peut être vérifié hors ligne, sans accès réseau.
+
+Ce sont des conséquences des mesures de cette section, pas des promesses sur un produit.
+
 ## Exemples du SDK
 
 Des programmes courts dans `examples/` montrent l'usage du SDK. Ils tournent avec un modèle factice, car le SDK ne contient aucun moteur d'inférence.
@@ -461,7 +474,7 @@ console.log(turn.text, turn.promptTokens);    // tokens de prompt mesurés par O
 
 ## Documentation, contribution, licence
 
-* **Documentation :** [docs/INDEX.md](docs/INDEX.md), [docs/PROTOCOL.md](docs/PROTOCOL.md) (spécification du format), [docs/RAG.md](docs/RAG.md) (recherche sémantique), [docs/KVCACHE.md](docs/KVCACHE.md) (scellement du cache KV), [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md).
+* **Documentation :** [docs/VISION.fr.md](docs/VISION.fr.md) (la vision, en clair), [docs/INDEX.md](docs/INDEX.md), [docs/PROTOCOL.md](docs/PROTOCOL.md) (spécification du format), [docs/RAG.md](docs/RAG.md) (recherche sémantique), [docs/KVCACHE.md](docs/KVCACHE.md) (scellement du cache KV), [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md).
 * **Contribution :** voir [CONTRIBUTING.md](CONTRIBUTING.md) et [CONTRIBUTORS.md](CONTRIBUTORS.md). Toute modification du cœur exige une revue dédiée. Le code de conduite est dans [.github/CODE_OF_CONDUCT.md](.github/CODE_OF_CONDUCT.md).
 * **Sécurité :** voir [SECURITY.md](SECURITY.md). Signalez les vulnérabilités en privé.
 * **Licence :** double licence.

@@ -1,0 +1,53 @@
+<svg viewBox="0 0 900 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="t d">
+  <title id="t">Ce que MAR fait à chaque tour</title>
+  <desc id="d">Une question va au récupérateur, qui trouve des passages. MAR contrôle chaque passage par rapport à son sceau. Seuls les passages contrôlés atteignent le modèle. La réponse est scellée et stockée dans le fichier .mar sur le disque, que MAR relit pour contrôler le tour suivant.</desc>
+  <defs>
+    <marker id="ah" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 z" fill="#1a1a1a"/></marker>
+    <marker id="ahn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 z" fill="#2a4a6a"/></marker>
+    <marker id="ahr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 z" fill="#8a1f1f"/></marker>
+  </defs>
+  <rect width="900" height="340" fill="#fdfcf9"/>
+
+  <!-- ligne 1 : la flèche d'un tour -->
+  <g font-family="sans-serif" text-anchor="middle">
+    <rect x="25" y="60" width="140" height="80" rx="6" fill="#f5f2ea" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="95" y="96" font-family="Georgia, serif" font-size="17" font-weight="bold" fill="#1a1a1a">Question</text>
+    <text x="95" y="118" font-size="13" fill="#7a7a7a">votre message</text>
+
+    <rect x="200" y="60" width="140" height="80" rx="6" fill="#f5f2ea" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="270" y="96" font-family="Georgia, serif" font-size="17" font-weight="bold" fill="#1a1a1a">Passages</text>
+    <text x="270" y="118" font-size="13" fill="#7a7a7a">trouvés (RAG)</text>
+
+    <rect x="375" y="60" width="140" height="80" rx="6" fill="#2a4a6a" stroke="#2a4a6a" stroke-width="1.5"/>
+    <text x="445" y="96" font-family="Georgia, serif" font-size="17" font-weight="bold" fill="#fdfcf9">Contrôlés</text>
+    <text x="445" y="118" font-size="13" fill="#fdfcf9">par MAR</text>
+
+    <rect x="550" y="60" width="140" height="80" rx="6" fill="#f5f2ea" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="620" y="96" font-family="Georgia, serif" font-size="17" font-weight="bold" fill="#1a1a1a">Modèle</text>
+    <text x="620" y="118" font-size="13" fill="#7a7a7a">ne lit que cela</text>
+
+    <rect x="725" y="60" width="140" height="80" rx="6" fill="#f5f2ea" stroke="#8a1f1f" stroke-width="1.5"/>
+    <text x="795" y="96" font-family="Georgia, serif" font-size="17" font-weight="bold" fill="#8a1f1f">Réponse</text>
+    <text x="795" y="118" font-size="13" fill="#7a7a7a">scellée, stockée</text>
+  </g>
+
+  <g stroke="#1a1a1a" stroke-width="1.5" fill="none">
+    <line x1="165" y1="100" x2="198" y2="100" marker-end="url(#ah)"/>
+    <line x1="340" y1="100" x2="373" y2="100" marker-end="url(#ah)"/>
+    <line x1="515" y1="100" x2="548" y2="100" marker-end="url(#ah)"/>
+    <line x1="690" y1="100" x2="723" y2="100" marker-end="url(#ah)"/>
+  </g>
+
+  <!-- ligne 2 : la mémoire sur disque, sceller vers le bas, relire vers le haut -->
+  <rect x="200" y="230" width="665" height="64" rx="6" fill="#f5f2ea" stroke="#1a1a1a" stroke-width="1.5"/>
+  <text x="532.5" y="256" text-anchor="middle" font-family="Georgia, serif" font-size="17" font-weight="bold" fill="#1a1a1a">Le fichier .mar sur le disque</text>
+  <text x="532.5" y="278" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#7a7a7a">chaque checkpoint, chaîné et signé</text>
+
+  <line x1="795" y1="140" x2="795" y2="228" stroke="#8a1f1f" stroke-width="1.5" fill="none" marker-end="url(#ahr)"/>
+  <text x="806" y="190" font-family="sans-serif" font-size="13" fill="#8a1f1f" text-anchor="start">sceller</text>
+
+  <line x1="445" y1="228" x2="445" y2="142" stroke="#2a4a6a" stroke-width="1.5" fill="none" marker-end="url(#ahn)"/>
+  <text x="456" y="190" font-family="sans-serif" font-size="13" fill="#2a4a6a" text-anchor="start">relire, vérifier</text>
+
+  <text x="450" y="322" text-anchor="middle" font-family="Georgia, serif" font-style="italic" font-size="14" fill="#1a1a1a">Une question, un contexte vérifié, une réponse scellée.</text>
+</svg>

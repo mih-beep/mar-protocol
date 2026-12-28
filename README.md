@@ -25,6 +25,7 @@
 - [Command line](#command-line)
 - [Language](#language)
 - [Benchmarks](#benchmarks)
+- [What the bounded window enables](#what-the-bounded-window-enables)
 - [SDK examples](#sdk-examples)
 - [Compatibility: read before upgrading](#compatibility-read-before-upgrading)
 - [Honest limits](#honest-limits)
@@ -151,6 +152,8 @@ MAR is not an inference engine, and it is not a RAG. It is a memory layer that p
 | Cloud providers | Run the heavy compute. | MAR can keep the state on local disk, which reduces dependency on one provider. |
 
 The integration goes one way: MAR is plugged into an existing system, not the other way round. It does not choose what is relevant, run inference, or route requests.
+
+What this enables in return: a clinic that keeps its records on local disk and verifies them offline; a company that can show exactly what its AI was given (as recorded by the proxy); a person whose `.mar` file moves between models, providers and machines. The memory stays local, the check runs offline, and the format is defined by [docs/PROTOCOL.md](docs/PROTOCOL.md), not by a provider. None of this certifies compliance: MAR proves consistency, not truth.
 
 ## Chains and agents
 
@@ -398,6 +401,16 @@ Verified selection is 10.6× faster than re-reading the whole history.
 
 The disk store was measured separately with `npm run bench:disk`: over 100,000 messages, the store holds about 0.4 MB of RAM after a verified tail read, and about 3 MB after reading the whole history.
 
+## What the bounded window enables
+
+The measurements above are not only costs. They set what is practical.
+
+* **The cost of each turn is bounded.** The prompt sent at turn 10,000 is bounded by the same `windowSize` as at turn 10. Without selection, the cumulative cost of a conversation grows with the square of its number of turns. With a bounded window, it grows linearly (theoretical, see the chart above).
+* **An inactive agent keeps a small pointer in memory.** The pointer object measures 104.5 bytes. The agent's history stays on disk, and it is reloaded and verified when the agent resumes (132.65 ms for a 600.8 KB state file, measured).
+* **The memory is a file.** The history does not depend on the provider that hosted the conversation. The `.mar` file stays on disk and can be verified offline, without network access.
+
+These are consequences of the measurements in this section, not promises about a product.
+
 ## SDK examples
 
 Short programs in `examples/` show the SDK's use. They run with a dummy model, because the SDK contains no inference engine.
@@ -461,7 +474,7 @@ console.log(turn.text, turn.promptTokens);    // prompt tokens as measured by Ol
 
 ## Documentation, contributing, license
 
-* **Documentation:** [docs/INDEX.md](docs/INDEX.md), [docs/PROTOCOL.md](docs/PROTOCOL.md) (format specification), [docs/RAG.md](docs/RAG.md) (semantic search), [docs/KVCACHE.md](docs/KVCACHE.md) (KV cache sealing), [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md).
+* **Documentation:** [docs/VISION.md](docs/VISION.md) (the vision, in plain words), [docs/INDEX.md](docs/INDEX.md), [docs/PROTOCOL.md](docs/PROTOCOL.md) (format specification), [docs/RAG.md](docs/RAG.md) (semantic search), [docs/KVCACHE.md](docs/KVCACHE.md) (KV cache sealing), [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md).
 * **Contributing:** see [CONTRIBUTING.md](CONTRIBUTING.md) and [CONTRIBUTORS.md](CONTRIBUTORS.md). Changes to the core require a dedicated review. The code of conduct is in [.github/CODE_OF_CONDUCT.md](.github/CODE_OF_CONDUCT.md).
 * **Security:** see [SECURITY.md](SECURITY.md). Please report vulnerabilities privately.
 * **License:** dual licensing.
