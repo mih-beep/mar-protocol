@@ -422,7 +422,7 @@ Short programs in `examples/` show the SDK's use. They run with a dummy model, b
 | `persistent-memory.ts` | A conversation resumes after three restarts, and one tab can be linked to another. | `npx tsx examples/persistent-memory.ts` |
 | `agent-relay.ts` | What a verified chain proves between two agents, and what it does not prove without an external anchor. | `npx tsx examples/agent-relay.ts` |
 | `verify-log.ts` | Verifies a state file and displays the chain of each session. Exit code 0, 1 or 2. | `npx tsx examples/verify-log.ts <file.json>` |
-| `ollama-chat.ts` | A chat loop with a local model through Ollama, with sealed memory that survives restarts. `--fake` runs without Ollama. | `npx tsx examples/ollama-chat.ts --fake "Hello"` ; voir aussi `examples/<fichier1>.ts` et `examples/<fichier2>.ts` |
+| `ollama-chat.ts` | A chat loop with a local model through Ollama, with sealed memory that survives restarts. `--fake` runs without Ollama. | `npx tsx examples/ollama-chat.ts --fake "Hello"` ; voir aussi `examples/game-npc.ts` et `examples/regulated-demo.ts` |
 | `regulated-demo.ts` | Regulated mode with HMAC keys. | `npm run example:regulated` |
 
 ### Reference adapter: Ollama
