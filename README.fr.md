@@ -23,6 +23,8 @@ npm install mar-protocol
 npx mar --help
 ```
 
+![Architecture MAR](docs/diagrams/architecture.svg)
+
 ## Comment ça marche ?
 
 Trois rôles distincts. Les confondre est le malentendu le plus fréquent.
@@ -31,6 +33,8 @@ Trois rôles distincts. Les confondre est le malentendu le plus fréquent.
 * **MAR est le notaire (cryptographique).** Chaque message est scellé dans un checkpoint chaîné par SHA-256 et arbre de Merkle. Quoi que renvoie le bibliothécaire, MAR relit l'original scellé, le compare à sa preuve et refuse un passage qui ne correspond pas, qui vient d'une autre session ou qui n'a pas de référence. L'unité de vérification est le **message entier**, jamais un fragment.
 * **Le curseur est le budget.** `windowSize` (4 000 tokens par défaut, de 256 à 10 000 000) est la quantité de texte envoyée au modèle à chaque tour. C'est un réglage de coût, de latence et de mémoire ; l'application avertit quand il risque de saturer votre RAM.
 
+![Le cycle de MAR](docs/diagrams/cycle.svg)
+
 ## Pourquoi borner la fenêtre ?
 
 Une fenêtre bornée est un budget, pas un handicap. Envoyer moins de texte coûte moins de prefill, demande un KV cache plus petit et répond plus vite : c'est de l'arithmétique (benchmarks du README anglais, mesurés sur un Celeron N4020).
@@ -38,6 +42,17 @@ Une fenêtre bornée est un budget, pas un handicap. Envoyer moins de texte coû
 Il y a aussi un argument de qualité, à manier avec prudence. Les études sur les longs contextes (par exemple Liu et al., 2023, *Lost in the Middle*) montrent qu'un modèle exploite parfois moins bien ce qui se trouve au milieu d'un prompt très long que ce qui est à ses extrémités, et qu'un long prompt contient aussi plus de texte hors sujet qui rivalise pour l'attention. L'effet dépend du modèle et de la tâche, et les modèles récents en souffrent moins. L'affirmation de MAR reste donc modeste : **si la sélection est bonne, un prompt court fait des bons messages est souvent aussi utile qu'un prompt énorme fait de tout, pour beaucoup moins de calcul.** Un tour complet (question + prefill + décodage) tient très souvent dans 4 000 à 32 000 tokens. Les tâches qui ont vraiment besoin de tout d'un coup (résumer un livre de 300 pages en une passe) demandent une fenêtre plus grande : déplacez le curseur et mesurez sur votre cas.
 
 MAR ne rend pas un modèle plus intelligent. Il rend ce que le modèle lit plus petit, vérifiable et moins cher.
+
+![Complexité — O(N²) vs O(N)](docs/diagrams/complexity.svg)
+
+> **Note sur le ratio.** Le graphique montre la croissance théorique du ratio
+> sans plafond de fenêtre. En pratique, la fenêtre native du modèle (128k)
+> plafonne le coût par tour : au-delà de 128k tokens, un modèle sans MAR
+> tronque ou résume au lieu de relire tout. Le ratio pratique plafonne à
+> ~32× (128k ÷ 4k). Le graphique montre pourquoi le bornage compte, pas une
+> promesse de croissance illimitée.
+
+![Fenêtre active vs archive](docs/diagrams/window-vs-archive.svg)
 
 ## Flux utilisateur
 
@@ -51,6 +66,10 @@ MAR ne rend pas un modèle plus intelligent. Il rend ce que le modèle lit plus 
 * **Individuel** : des mois de conversation avec un modèle local, une bibliothèque de documents personnelle, un fichier `.mar` à sauvegarder ou à emporter sur un autre ordinateur.
 * **Entreprise** : un point d'entrée compatible OpenAI devant n'importe quel modèle cloud ; plusieurs agents (un médecin, un avocat) avec mémoires, fenêtres et bibliothèques séparées sur le même store disque ; une trace vérifiable de ce que chaque agent a vu.
 * **État / souveraineté** : une mémoire qui reste sur des disques locaux, vérifiable hors ligne, portable sans format propriétaire (voir le fichier `.mar`).
+
+![Boîte de verre](docs/diagrams/glass-box.svg)
+
+![Chaînes multi-agents](docs/diagrams/multi-agent.svg)
 
 ## Le fichier `.mar` — votre intelligence portable
 
