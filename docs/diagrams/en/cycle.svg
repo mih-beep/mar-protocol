@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="620" viewBox="0 0 900 620" role="img" aria-label="The MAR cycle in five steps">
+<title>The MAR cycle</title>
+<style>
+.ti{font:700 22px Georgia,'Times New Roman',serif;fill:#1a1a1a}
+.it{font:italic 16px Georgia,'Times New Roman',serif;fill:#4a4a4a}
+.nu{font:700 16px Georgia,'Times New Roman',serif;fill:#1a1a1a}
+.lb{font:700 14px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#1a1a1a}
+.sb{font:400 13px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#4a4a4a}
+.fn{font:400 12px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#4a4a4a}
+.rw{font:400 13px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#1a1a1a}
+.mo{font:400 13px 'SF Mono',Consolas,monospace;fill:#4a4a4a}
+.qm{font:700 120px Georgia,'Times New Roman',serif;fill:#fdfcf9}
+.wh{fill:#fdfcf9}
+.ac{fill:#8a1f1f}
+.nt{fill:#2a4a6a}
+.gr{fill:#1f5a2e}
+.gy{fill:#7a7a7a}
+.ar{fill:none;stroke:#4a4a4a;stroke-width:1.5}
+.arn{fill:none;stroke:#2a4a6a;stroke-width:1.5}
+.arr{fill:none;stroke:#8a1f1f;stroke-width:1.5}
+.arg{fill:none;stroke:#7a7a7a;stroke-width:1.5}
+.ln{fill:none;stroke:#4a4a4a;stroke-width:1.5}
+</style>
+<defs><marker id="ah" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#4a4a4a"/></marker></defs>
+<rect x="0.5" y="0.5" width="899" height="619" rx="8" fill="#fdfcf9" stroke="#d9d3c4"/>
+<path class="ar" marker-end="url(#ah)" d="M481.5,153.6A140,140 0 0 1 570,217.9"/>
+<path class="ar" marker-end="url(#ah)" d="M589.5,277.8A140,140 0 0 1 555.7,381.9"/>
+<path class="ar" marker-end="url(#ah)" d="M504.7,418.9A140,140 0 0 1 395.3,418.9"/>
+<path class="ar" marker-end="url(#ah)" d="M344.3,381.9A140,140 0 0 1 310.5,277.8"/>
+<path class="ar" marker-end="url(#ah)" d="M330,217.9A140,140 0 0 1 418.5,153.6"/>
+<circle cx="450" cy="150" r="24" fill="#f5f2ea" stroke="#1a1a1a" stroke-width="2"/>
+<text class="nu" x="450" y="156" text-anchor="middle">1</text>
+<circle cx="583" cy="247" r="24" fill="#f5f2ea" stroke="#1a1a1a" stroke-width="2"/>
+<text class="nu" x="583" y="253" text-anchor="middle">2</text>
+<circle cx="532" cy="403" r="24" fill="#8a1f1f" stroke="#8a1f1f" stroke-width="2"/>
+<text class="nu wh" x="532" y="409" text-anchor="middle">3</text>
+<circle cx="368" cy="403" r="24" fill="#2a4a6a" stroke="#2a4a6a" stroke-width="2"/>
+<text class="nu wh" x="368" y="409" text-anchor="middle">4</text>
+<circle cx="317" cy="247" r="24" fill="#f5f2ea" stroke="#1a1a1a" stroke-width="2"/>
+<text class="nu" x="317" y="253" text-anchor="middle">5</text>
+<text class="lb" x="450" y="92" text-anchor="middle">LOAD</text>
+<text class="sb" x="450" y="110" text-anchor="middle">4k tokens in the window</text>
+<text class="lb" x="617" y="243">WORK</text>
+<text class="sb" x="617" y="261">reasons, calls tools</text>
+<text class="lb ac" x="562" y="400">SEAL</text>
+<text class="sb" x="562" y="418">hash + chain + signature</text>
+<text class="lb nt" x="338" y="400" text-anchor="end">UNLOAD</text>
+<text class="sb" x="338" y="418" text-anchor="end">window freed, 0 RAM</text>
+<text class="lb" x="283" y="243" text-anchor="end">RELOAD</text>
+<text class="sb" x="283" y="261" text-anchor="end">next checkpoint</text>
+<text class="it" x="450" y="287" text-anchor="middle">The cycle goes on</text>
+<text class="sb" x="450" y="308" text-anchor="middle">constant cost per turn</text>
+<rect x="170" y="528" width="560" height="42" rx="6" fill="#f5f2ea" stroke="#d9d3c4"/>
+<text class="lb" x="450" y="554" text-anchor="middle">1,000 cycles × 4,000 tokens = 4M tokens. Not 1,000 × 100,000.</text>
+</svg>

@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="560" viewBox="0 0 900 560" role="img" aria-label="Opaque black box versus glass box listing the context the AI read">
+<title>What the AI read. Verifiable. By you. Offline.</title>
+<style>
+.ti{font:700 22px Georgia,'Times New Roman',serif;fill:#1a1a1a}
+.it{font:italic 16px Georgia,'Times New Roman',serif;fill:#4a4a4a}
+.nu{font:700 16px Georgia,'Times New Roman',serif;fill:#1a1a1a}
+.lb{font:700 14px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#1a1a1a}
+.sb{font:400 13px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#4a4a4a}
+.fn{font:400 12px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#4a4a4a}
+.rw{font:400 13px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#1a1a1a}
+.mo{font:400 13px 'SF Mono',Consolas,monospace;fill:#4a4a4a}
+.qm{font:700 120px Georgia,'Times New Roman',serif;fill:#fdfcf9}
+.wh{fill:#fdfcf9}
+.ac{fill:#8a1f1f}
+.nt{fill:#2a4a6a}
+.gr{fill:#1f5a2e}
+.gy{fill:#7a7a7a}
+.ar{fill:none;stroke:#4a4a4a;stroke-width:1.5}
+.arn{fill:none;stroke:#2a4a6a;stroke-width:1.5}
+.arr{fill:none;stroke:#8a1f1f;stroke-width:1.5}
+.arg{fill:none;stroke:#7a7a7a;stroke-width:1.5}
+.ln{fill:none;stroke:#4a4a4a;stroke-width:1.5}
+</style>
+<rect x="0.5" y="0.5" width="899" height="559" rx="8" fill="#fdfcf9" stroke="#d9d3c4"/>
+<text class="ti" x="450" y="60" text-anchor="middle">What the AI read. Verifiable. By you. Offline.</text>
+<text class="lb" x="235" y="128" text-anchor="middle">Black box (today)</text>
+<text class="lb" x="665" y="128" text-anchor="middle">Glass box (MAR)</text>
+<rect x="60" y="144" width="350" height="290" rx="6" fill="#4a4a4a" stroke="#1a1a1a" stroke-width="4"/>
+<text class="qm" x="235" y="331" text-anchor="middle">?</text>
+<text class="sb" x="235" y="466" text-anchor="middle">What did the AI read? Unknown.</text>
+<rect x="490" y="144" width="350" height="290" rx="6" fill="none" stroke="#1a1a1a" stroke-width="1.5"/>
+<text class="rw" x="510" y="178">System prompt — 400 tokens <tspan class="gr">✓</tspan></text>
+<text class="rw" x="510" y="204">Passages from your documents — 1,800 tokens <tspan class="gr">✓</tspan></text>
+<text class="rw" x="526" y="228">· clause 4 — 700 tokens <tspan class="gr">✓</tspan></text>
+<text class="rw" x="526" y="250">· clause 7 — 600 tokens <tspan class="gr">✓</tspan></text>
+<text class="rw" x="526" y="272">· appendix B — 500 tokens <tspan class="gr">✓</tspan></text>
+<text class="rw" x="510" y="298">Recent exchanges — 1,400 tokens <tspan class="gr">✓</tspan></text>
+<text class="rw" x="510" y="324">Your question — 400 tokens <tspan class="gr">✓</tspan></text>
+<path fill="none" stroke="#d9d3c4" d="M510,344 H820"/>
+<text class="lb" x="510" y="370">Total 4,000 tokens</text>
+<text class="mo" x="510" y="392">verified at 14:32 · fingerprint a1b2…c9</text>
+</svg>

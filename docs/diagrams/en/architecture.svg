@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="680" viewBox="0 0 900 680" role="img" aria-label="Architecture: application, MAR, inference engine and .mar memory">
+<title>The MAR stack</title>
+<style>
+.ti{font:700 22px Georgia,'Times New Roman',serif;fill:#1a1a1a}
+.it{font:italic 16px Georgia,'Times New Roman',serif;fill:#4a4a4a}
+.nu{font:700 16px Georgia,'Times New Roman',serif;fill:#1a1a1a}
+.lb{font:700 14px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#1a1a1a}
+.sb{font:400 13px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#4a4a4a}
+.fn{font:400 12px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#4a4a4a}
+.rw{font:400 13px -apple-system,'Segoe UI','Helvetica Neue',sans-serif;fill:#1a1a1a}
+.mo{font:400 13px 'SF Mono',Consolas,monospace;fill:#4a4a4a}
+.qm{font:700 120px Georgia,'Times New Roman',serif;fill:#fdfcf9}
+.wh{fill:#fdfcf9}
+.ac{fill:#8a1f1f}
+.nt{fill:#2a4a6a}
+.gr{fill:#1f5a2e}
+.gy{fill:#7a7a7a}
+.ar{fill:none;stroke:#4a4a4a;stroke-width:1.5}
+.arn{fill:none;stroke:#2a4a6a;stroke-width:1.5}
+.arr{fill:none;stroke:#8a1f1f;stroke-width:1.5}
+.arg{fill:none;stroke:#7a7a7a;stroke-width:1.5}
+.ln{fill:none;stroke:#4a4a4a;stroke-width:1.5}
+</style>
+<defs>
+<marker id="ah" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#4a4a4a"/></marker>
+<marker id="ahn" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#2a4a6a"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="899" height="679" rx="8" fill="#fdfcf9" stroke="#d9d3c4"/>
+<rect x="270" y="90" width="260" height="72" rx="6" fill="#f5f2ea" stroke="#1a1a1a" stroke-width="2"/>
+<text class="lb" x="400" y="121" text-anchor="middle">Your application</text>
+<text class="sb" x="400" y="143" text-anchor="middle">Chat, Desktop, API</text>
+<path class="ar" marker-end="url(#ah)" d="M400,162 V230"/>
+<text class="sb" x="416" y="200">full context: 100,000 tokens</text>
+<rect x="260" y="230" width="280" height="68" rx="6" fill="#8a1f1f" stroke="#8a1f1f" stroke-width="2"/>
+<text class="nu wh" x="400" y="270" text-anchor="middle">MAR — RAG + bound</text>
+<path class="ar" marker-end="url(#ah)" d="M400,298 V350"/>
+<text class="sb" x="416" y="328">bounded selection: 4,000 tokens</text>
+<rect x="270" y="350" width="260" height="64" rx="6" fill="#f5f2ea" stroke="#4a4a4a" stroke-width="2"/>
+<text class="lb" x="400" y="388" text-anchor="middle">Inference engine</text>
+<path class="ar" marker-end="url(#ah)" d="M400,414 V470"/>
+<text class="sb" x="416" y="446">response</text>
+<rect x="300" y="470" width="200" height="44" rx="6" fill="#fdfcf9" stroke="#1a1a1a" stroke-width="1.5"/>
+<text class="lb" x="400" y="497" text-anchor="middle">The app displays</text>
+<rect x="660" y="232" width="210" height="104" rx="6" fill="#f5f2ea" stroke="#2a4a6a" stroke-width="2"/>
+<text class="lb nt" x="765" y="266" text-anchor="middle">.mar memory on disk</text>
+<text class="mo" x="765" y="292" text-anchor="middle">72,000,000 tokens</text>
+<text class="sb" x="765" y="316" text-anchor="middle">outside the window</text>
+<path class="arn" marker-end="url(#ahn)" d="M660,266 H540"/>
+<text class="sb nt" x="600" y="290" text-anchor="middle">the RAG</text>
+<text class="sb nt" x="600" y="306" text-anchor="middle">searches here</text>
+<text class="it" x="450" y="590" text-anchor="middle">The window is bounded. The memory is on disk. The engine stays the engine.</text>
+</svg>
